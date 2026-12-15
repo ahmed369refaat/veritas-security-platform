@@ -11,8 +11,13 @@ from .matcher import (RuleQualityFinding, SigmaMatcher,
 from .kb_bridge import (AlertProvenance, DetectionToProvenanceBridge,
                         KBCoverageGap, check_kb_detection_coverage,
                         rules_by_eventtype)
+from .sigma_z3_translator import (BypassResult, ContradictionResult,
+                                  DetectionModel, EventSpaceError,
+                                  SigmaZ3Translator)
 
 __all__ = ["RuleQualityFinding", "SigmaMatcher", "check_rule_reachability",
            "AlertProvenance", "DetectionToProvenanceBridge",
            "KBCoverageGap", "check_kb_detection_coverage",
-           "rules_by_eventtype"]
+           "rules_by_eventtype",
+           "BypassResult", "ContradictionResult", "DetectionModel",
+           "EventSpaceError", "SigmaZ3Translator"]

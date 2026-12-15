@@ -8,6 +8,13 @@ telemetry (the shape Phase 6's demo graph was hand-drawn from):
   LSASS_ACCESS                  -> CRED_USE edge on the accessing host
   AUTH_LOGON                    -> EXPLOIT edge at the entry host
 
+Process identity (Phase A fix): a process node is keyed by
+(host, ProcessGuid) when telemetry carries one (the loader maps Sysmon
+ProcessGuid into logon_id), else (host, pid) with a PID-reuse window,
+else falls back to the name — name alone must NEVER be the identity:
+it merged two same-named processes on one host and attributed one
+process's network edges to the other.
+
 Time-ordering: events are processed in ts order; edges are emitted only
 when the source process is already present in the timeline (causality),
 which the builder enforces by construction — an event whose parent is
@@ -41,6 +48,25 @@ def _host_id(host: str) -> str:
     return host or "unknown-host"
 
 
+#: same pid re-observed after this many seconds = a NEW process instance
+#: (PID reuse guard; conservative default, telemetry-driven)
+_PID_REUSE_WINDOW = 600.0
+
+
+def _process_identity(ev: TelemetryEvent, host: str) -> Optional[tuple]:
+    """Stable identity for the process an event refers to.
+
+    Priority: (host, guid) > (host, pid) > None. guid comes from
+    Sysmon ProcessGuid (the loader stores it in logon_id); pid is an
+    identity only TOGETHER with its host. Name is never an identity."""
+    guid = (ev.logon_id or "").strip()
+    if guid:
+        return ("guid", host, guid)
+    if ev.pid is not None:
+        return ("pid", host, ev.pid)
+    return None
+
+
 class ProvenanceReplayer:
     """Build an AttackGraph from an ordered telemetry stream."""
 
@@ -51,7 +77,10 @@ class ProvenanceReplayer:
         self._entry = set(entry_hosts)
         nodes: dict[str, AttackGraphNode] = {}
         edges: list[AttackGraphEdge] = []
-        seen_procs: dict[str, str] = {}    # basename -> node_id on host
+        # Phase A identity maps (NEVER keyed by bare process name):
+        proc_by_identity: dict[tuple, str] = {}   # ident -> node_id
+        pid_last_ts: dict[tuple, float] = {}       # (host,pid) -> last seen ts
+        seen_procs: dict[str, str] = {}    # legacy fallback: basename -> id
         last_ts: dict[str, float] = {}
 
         def touch(node_id: str, ts: float, **node_kw) -> None:
@@ -81,6 +110,32 @@ class ProvenanceReplayer:
                 src=src, dst=dst, kind=kind, note=f"{note} @{ts:.0f}",
                 via_port=via_port))
 
+        def proc_node(ev: TelemetryEvent, host: str) -> str:
+            """Resolve/create the process node id for this event —
+            identity-keyed (Phase A); name fallback only when pid AND
+            guid are both absent."""
+            proc = (ev.process or "").rsplit("/", 1)[-1]
+            ident = _process_identity(ev, host)
+            if ident is not None:
+                if ident[0] == "pid":
+                    key = (host, ev.pid)
+                    prior = pid_last_ts.get(key)
+                    if prior is not None and ev.ts - prior > _PID_REUSE_WINDOW:
+                        # pid re-observed after a long gap: NEW instance —
+                        # a distinct node id, the old one stays untouched
+                        node_id = f"{proc}[pid{ev.pid}+{ev.ts:.0f}]@{host}"
+                        pid_last_ts[key] = ev.ts
+                        return node_id
+                    pid_last_ts[key] = max(prior if prior is not None
+                                            else ev.ts, ev.ts)
+                if ident in proc_by_identity:
+                    return proc_by_identity[ident]
+                node_id = (f"{proc}[{ident[2]}]@{host}" if ident[0] == "guid"
+                           else f"{proc}[{ev.pid}]@{host}")
+                proc_by_identity[ident] = node_id
+                return node_id
+            return seen_procs.get(proc, f"{proc}@{host}")
+
         for ev in sorted(events, key=lambda e: e.ts):
             h = _host_id(ev.host)
             proc = (ev.process or "").rsplit("/", 1)[-1]
@@ -91,12 +146,18 @@ class ProvenanceReplayer:
             if ev.type.value == "ProcessCreate":
                 # host -> its process (implicit edge, complete.py could also
                 # add it; emitting here keeps one source of truth)
-                pid_node = f"{proc}@{h}"
+                pid_node = proc_node(ev, h)
                 touch(pid_node, ev.ts, kind=NodeKind.PROCESS, name=proc)
                 edge(h, pid_node, EdgeKind.PROC_SPAWN, ev.ts,
                      note="host runs service") if h not in seen_procs else None
                 if parent and parent != proc:
-                    par_node = f"{parent}@{h}"
+                    # parent instance resolved by ppid identity if known,
+                    # else the (weaker) name fallback
+                    par_node = None
+                    if ev.ppid is not None:
+                        par_node = proc_by_identity.get(("pid", h, ev.ppid))
+                    if par_node is None:
+                        par_node = seen_procs.get(parent, f"{parent}@{h}")
                     touch(par_node, ev.ts, kind=NodeKind.PROCESS, name=parent)
                     edge(par_node, pid_node, EdgeKind.PROC_SPAWN, ev.ts,
                          note=f"{parent} -> {proc}")
@@ -108,7 +169,7 @@ class ProvenanceReplayer:
                 # resolution is complete.py's job)
                 dst_h = ev.dst_ip or "unknown-target"
                 if proc:
-                    src_node = seen_procs.get(proc, f"{proc}@{h}")
+                    src_node = proc_node(ev, h)
                     # the process may appear in the stream only via its
                     # connections (no ProcessCreate seen): materialize it,
                     # else the edge dangles — blast radius needs the node
@@ -124,7 +185,7 @@ class ProvenanceReplayer:
 
             elif ev.type.value == "LsassAccess":
                 if proc:
-                    src_node = seen_procs.get(proc, f"{proc}@{h}")
+                    src_node = proc_node(ev, h)
                     if src_node not in nodes:
                         touch(src_node, ev.ts, kind=NodeKind.PROCESS,
                               name=proc)

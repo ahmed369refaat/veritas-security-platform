@@ -147,11 +147,28 @@ class BaselineGraph:
 
 
 class ProvenanceDeviationDetector:
-    """Zero-training deviation detector over a BaselineGraph."""
+    """Zero-training deviation detector over a BaselineGraph.
 
-    def __init__(self, baseline: BaselineGraph, tau: float = DEFAULT_TAU):
+    Phase A fix: sessions are TIME-WINDOWED (default 30 minutes). The
+    old analyze() summed every event of a host-session regardless of
+    when it happened — benign low-grade novelty (a nightly backup, a
+    morning compile) accumulated across days until the arithmetic alone
+    crossed τ, quarantining a healthy host. A session is now (group,
+    window): only events inside one window sum together, and each
+    window is scored independently. A genuine burst (shell -> lateral
+    -> lsass within minutes) still trips; spread-out benign events
+    never do. Window length is operator-tunable alongside τ."""
+
+    #: default session window length (seconds) — operator-tunable
+    DEFAULT_WINDOW = 1800.0
+
+    def __init__(self, baseline: BaselineGraph, tau: float = DEFAULT_TAU,
+                 window_seconds: float = DEFAULT_WINDOW):
+        if window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0")
         self.baseline = baseline
         self.tau = tau
+        self.window_seconds = float(window_seconds)
 
     def score_session(self, events: Sequence[TelemetryEvent]) -> "SessionScore":
         """Weighted deviation of one session (host+subject window)."""
@@ -175,39 +192,60 @@ class ProvenanceDeviationDetector:
         """Group events into sessions and emit quarantine findings.
 
         group_key: 'host' (default) or 'host_subject' — how sessions are cut.
-        """
+        Each (group, time-window) pair is scored INDEPENDENTLY: events
+        further apart than window_seconds never share a deviation sum."""
         groups: dict[str, list[TelemetryEvent]] = defaultdict(list)
         for ev in events:
             key = f"{ev.host}:{ev.user}" if group_key == "host_subject" else ev.host
             groups[key or "unknown"].append(ev)
+
         findings: list[Finding] = []
         for gname in sorted(groups):
-            score = self.score_session(groups[gname])
-            if not score.exceeds_tau:
-                continue
-            novel = [e for e, d in score.per_edge if d >= 0.999]
-            findings.append(Finding(
-                finding_id=f"CD-{zlib.crc32(gname.encode()) % 100000}",
-                severity="high",
-                category=FindingCategory.CAUSAL_DEVIATION,
-                mathematical_verdict=Verdict.SAT,
-                summary=(f"CAUSAL DEVIATION on session {gname!r}: weighted "
-                         f"deviation {score.deviation_sum} > τ={self.tau} over "
-                         f"{score.n_edges} causal edges "
-                         f"({len(novel)} novel relations never seen in baseline)."),
-                counterexample={"session": gname,
-                                "deviation_sum": score.deviation_sum,
-                                "tau": self.tau,
-                                "n_edges": score.n_edges,
-                                "novel_edges": novel[:10],
-                                "per_edge": score.per_edge[:20]},
-                minimal_remediation=(
-                    f"QuarantineOrAlert({gname!r}): isolate host, capture memory, "
-                    "pivot to Phase 6 invariant findings for the same subject; "
-                    "if novel edges are legitimate change, re-baseline explicitly."),
-                proof_obligation=("Σ_j w_j·CausalDeviation(e_j) > τ  [arithmetic "
-                                  "over deterministic baseline scores]"),
-            ))
+            # cut the session into time windows; a window's events sum
+            # together, windows never do (Phase A: no benign accumulation)
+            gevents = sorted(groups[gname], key=lambda e: e.ts)
+            windows: list[list[TelemetryEvent]] = []
+            for ev in gevents:
+                if windows and ev.ts - windows[-1][-1].ts <= self.window_seconds:
+                    windows[-1].append(ev)
+                else:
+                    windows.append([ev])
+            for widx, w in enumerate(windows):
+                score = self.score_session(w)
+                if not score.exceeds_tau:
+                    continue
+                novel = [e for e, d in score.per_edge if d >= 0.999]
+                findings.append(Finding(
+                    finding_id=f"CD-{zlib.crc32(f'{gname}#{widx}'.encode()) % 100000}",
+                    severity="high",
+                    category=FindingCategory.CAUSAL_DEVIATION,
+                    # STATISTICAL, not SAT: this is a scored threshold
+                    # crossing over a deterministic baseline — NOT a formal
+                    # proof of an attack (Phase A verdict separation).
+                    mathematical_verdict=Verdict.STATISTICAL,
+                    summary=(f"CAUSAL DEVIATION on session {gname!r} "
+                             f"(window #{widx}, {w[0].ts:.0f}..{w[-1].ts:.0f}): "
+                             f"weighted deviation {score.deviation_sum} > "
+                             f"τ={self.tau} over {score.n_edges} causal edges "
+                             f"({len(novel)} novel relations never seen in baseline)."),
+                    counterexample={"session": gname,
+                                    "window_index": widx,
+                                    "window_start": w[0].ts,
+                                    "window_end": w[-1].ts,
+                                    "window_seconds": self.window_seconds,
+                                    "deviation_sum": score.deviation_sum,
+                                    "tau": self.tau,
+                                    "n_edges": score.n_edges,
+                                    "novel_edges": novel[:10],
+                                    "per_edge": score.per_edge[:20]},
+                    minimal_remediation=(
+                        f"QuarantineOrAlert({gname!r}): isolate host, capture memory, "
+                        "pivot to Phase 6 invariant findings for the same subject; "
+                        "if novel edges are legitimate change, re-baseline explicitly."),
+                    proof_obligation=("Σ_j w_j·CausalDeviation(e_j) > τ within ONE "
+                                      "time window  [arithmetic over deterministic "
+                                      "baseline scores]"),
+                ))
         return findings
 
 

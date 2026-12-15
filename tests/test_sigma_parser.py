@@ -246,7 +246,7 @@ class TestKBBridge:
         # replayed: web-01 host node + sh process node + spawn edges
         assert ap.completed is not None
         ids = {n.node_id for n in ap.completed.nodes}
-        assert "web-01" in ids and "sh@web-01" in ids
+        assert "web-01" in ids and "sh[666]@web-01" in ids
 
     def test_rule_without_hits_has_no_graph(self):
         r = SigmaParser().parse_text(SHELL_RULE)

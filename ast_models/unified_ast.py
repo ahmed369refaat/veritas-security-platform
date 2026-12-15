@@ -183,6 +183,7 @@ class Modifier(str, Enum):
     ENDSWITH = "endswith"
     RE = "re"           # full regular expression
     BASE64URL = "base64offset"
+    ALL = "all"         # value-LIST conjunction modifier (`field|all: [..]`)
 
 
 class FieldMatch(BaseModel):
@@ -191,6 +192,12 @@ class FieldMatch(BaseModel):
     The empty modifier means strict equality; `contains/startswith/endswith`
     map onto z3 String prefix/suffix/contains; `re` is compiled to a
     bounded-length string abstraction (see Phase 3 solver).
+
+    Value-list semantics (Phase A fix): a LIST of values under one field
+    key is OR by default (the term holds if ANY value matches) and AND
+    only with the explicit `|all` modifier. `values` carries the list;
+    `value` keeps the first member so legacy single-value consumers keep
+    working.
     """
     model_config = ConfigDict(frozen=True)
 
@@ -198,11 +205,20 @@ class FieldMatch(BaseModel):
     value: str
     modifier: Optional[Modifier] = None
     negate: bool = False  # Sigma `field|not contains ...`
+    #: list-of-values mode: OR (default) or AND with `|all`; empty for
+    #: scalar matches (backwards compatible: value stays authoritative)
+    values: tuple[str, ...] = ()
+    all_mode: bool = False  # True only for `field|all: [v1, v2, ...]`
+
+    def value_list(self) -> tuple[str, ...]:
+        """The values this term matches against (1-tuple for scalars)."""
+        return self.values if self.values else (self.value,)
 
     def __str__(self) -> str:
         mod = f"|{self.modifier.value}" if self.modifier else ""
         neg = "not " if self.negate else ""
-        return f"{self.field}{mod} {neg}{self.value!r}"
+        vs = list(self.value_list())
+        return f"{self.field}{mod} {neg}{vs!r}"
 
 
 class Selection(BaseModel):
@@ -304,6 +320,11 @@ class FindingCategory(str, Enum):
 class Verdict(str, Enum):
     SAT = "SAT"   # flaw proven: counterexample exists
     UNSAT = "UNSAT"  # property holds
+    # Phase A separation-of-concerns labels — a rule-match or a statistical
+    # score is NOT a proof, and must never be reported as SAT/UNSAT:
+    PROVEN = "PROVEN"                  # formal/symbolic proof (z3, grid walk)
+    MATCHED = "MATCHED"                # event matched a rule (detection)
+    STATISTICAL = "STATISTICAL"        # scored above threshold (heuristic)
 
 
 class Finding(BaseModel):

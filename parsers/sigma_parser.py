@@ -1,13 +1,32 @@
 """Sigma YAML -> DetectionRule AST.
 
-Supported condition grammar (recursive descent):
-    expr   := term (('and'|'or') term)*
+Supported condition grammar (Phase A precedence fix — AND binds tighter
+than OR, matching Sigma's documented grammar):
+    expr   := and_expr ('or' and_expr)*          (lowest precedence)
+    and_expr := term (('and'|'or') term)*        — no: see below
     term   := 'not'? atom
     atom   := IDENT | '1 of' GLOB | 'all of' GLOB | '(' expr ')'
 IDENT references a selection/filter block; GLOB matches block names.
 
-Trade-off: we normalize every legal combination into (selections, filters,
-condition AST) rather than flattening aggressively, so the Phase-3 compiler can
+Precedence (Sigma spec): `and` binds tighter than `or`, parentheses
+override. The old parser evaluated strictly left-to-right, making
+`a or b and c` mean `(a or b) and c` — a different language than the
+one Sigma authors write; fixed in Phase A with fail-first tests.
+
+Value lists (Phase A): a LIST of values under one field key is a
+disjunction — the term holds if ANY value matches. The `|all`
+modifier demands EVERY value instead (conjunction). The old parser
+flattened lists into multiple AND-ed terms, making every OR-list rule
+dead on arrival (distinct values can never all equal one field).
+
+`1 of`/`all of` glob semantics (Phase A): the globbed names are kept
+in the rendered condition (`1 of sel_*` renders as the disjunction of
+the block names it globbed) — the matcher resolves each name to its
+groups (list blocks: any-of), so "1 of" means "at least one referenced
+block FULLY holds" and "all of" means "every referenced block holds".
+
+Trade-off: we normalize every legal combination into (selections,
+filters, condition AST) rather than flattening aggressively, so the Phase-3 compiler can
 translate each Sigma construct to its exact z3 counterpart without losing the
 author's intent.
 """
@@ -24,7 +43,7 @@ from ast_models.unified_ast import (
     DetectionRule, FieldMatch, Modifier, Selection,
 )
 
-_COND_TOKEN = re.compile(r"\s*(\(|\)|and|or|not|[\w*][\w*.\-]*|1 of|all of)\s*")
+_COND_TOKEN = re.compile(r"\s*(\(|\)|1 of|all of|and|or|not|[\w*][\w*.\-]*)\s*")
 
 
 class SigmaParseError(ValueError):
@@ -53,11 +72,21 @@ class _ConditionParser:
             raise SigmaParseError(f"condition: trailing token {self.peek()!r}")
         return node
 
+    # ---- precedence ladder: or < and < not < atom -------------------
     def expr(self) -> "_Cond":
+        """or_expr := and_expr ('or' and_expr)*   — LOWEST precedence."""
+        node = self.and_expr()
+        while self.peek() == "or":
+            self.take()
+            node = _Cond("or", node, self.and_expr())
+        return node
+
+    def and_expr(self) -> "_Cond":
+        """and_expr := term ('and' term)*  — binds tighter than or."""
         node = self.term()
-        while self.peek() in ("and", "or"):
-            op = self.take()
-            node = _Cond(op, node, self.term())
+        while self.peek() == "and":
+            self.take()
+            node = _Cond("and", node, self.term())
         return node
 
     def term(self) -> "_Cond":
@@ -77,6 +106,9 @@ class _ConditionParser:
             names = [n for n in self.blocks if fnmatch.fnmatch(n, pat)]
             if not names:
                 raise SigmaParseError(f"condition: glob {pat!r} matches no block")
+            # keep the globbed NAMES in the tree: the matcher must know
+            # which blocks participate (a block's own any-of groups are
+            # resolved by the matcher, not by flattening here)
             return _Cond("any" if tok == "1 of" else "all",
                          *[_Cond("ref", n) for n in names])
         if re.fullmatch(r"[\w*][\w*.\-]*", tok):
@@ -130,7 +162,7 @@ class SigmaParser:
             groups = body if isinstance(body, list) else [body]
             for g in groups:
                 terms = [self._field_match(f, v)
-                         for f, v in g.items() for v in (v if isinstance(v, list) else [v])]
+                         for f, v in g.items()]
                 (filters if is_filter else selections).append(
                     Selection(and_terms=tuple(terms)))
             block_names.append((name, is_filter, len(groups)))
@@ -147,12 +179,28 @@ class SigmaParser:
             block_names=tuple(block_names))
 
     def _field_match(self, field: str, value: Any) -> FieldMatch:
+        """One field constraint. Lists are OR by default, AND with |all
+        (Phase A: the old flattening-into-conjunction made OR-lists dead)."""
         if "|" not in field:
+            if isinstance(value, list):
+                # plain `field: [v1, v2, ...]` — Sigma OR-list semantics
+                return FieldMatch(field=field, value=str(value[0]),
+                                  values=tuple(str(v) for v in value),
+                                  all_mode=False)
             return FieldMatch(field=field, value=str(value))
         base, *mods = field.split("|")
         mod_str = mods[0] if mods else None
         modifier = Modifier(mod_str) if mod_str in {m.value for m in Modifier} else None
         if mod_str and modifier is None:
             raise SigmaParseError(f"unsupported modifier {mod_str!r} on {field!r}")
+        negate = mods[-1] == "not" if len(mods) > 1 else False
+        if isinstance(value, list):
+            # `|all` on a list: conjunction of every value; otherwise the
+            # Sigma default — a value list is a disjunction
+            all_mode = "all" in mods
+            return FieldMatch(field=base, value=str(value[0]),
+                              modifier=modifier, negate=negate,
+                              values=tuple(str(v) for v in value),
+                              all_mode=all_mode)
         return FieldMatch(field=base, value=str(value), modifier=modifier,
-                          negate=mods[-1] == "not" if len(mods) > 1 else False)
+                          negate=negate)

@@ -91,7 +91,7 @@ class TestBridge:
         iso = [p for p in res.patches
                if hasattr(p, "via_port") is False  # IsolateEdge has no port
                and hasattr(p, "rule_id") is False
-               and getattr(p, "src", "") == "nc@web-01"
+               and getattr(p, "src", "") == "nc[667]@web-01"
                and getattr(p, "dst", "") == "db-01"]
         assert iso, "AP-06 did not isolate the nc->db-01 lateral"
 
@@ -133,8 +133,8 @@ class TestReplay:
         # the event itself (the event asserts the parent) — but there is no
         # edge from web-01 host to auditd unless host spawned it (it did:
         # touch emits host->proc for first process on host)
-        assert any(d == "auditd@web-01" for _, d in edges)
-        assert ("never-seen@web-01", "auditd@web-01") in edges
+        assert any(d == "auditd[1]@web-01" for _, d in edges)
+        assert ("never-seen@web-01", "auditd[1]@web-01") in edges
 
     def test_dedup_same_edge_shape(self):
         # two identical NetworkConnects -> one lateral edge

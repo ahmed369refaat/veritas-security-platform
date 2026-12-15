@@ -76,7 +76,12 @@ def _field_values(ev: TelemetryEvent, name: str) -> list[str]:
 
 
 def _match_one(fm: FieldMatch, ev: TelemetryEvent) -> bool:
-    """One FieldMatch against one event (Sigma semantics)."""
+    """One FieldMatch against one event (Sigma semantics).
+
+    Value lists (Phase A): the term holds if ANY value matches (OR),
+    or with `|all` if EVERY value matches. `values` is empty for
+    scalar terms — the legacy single-value path is unchanged.
+    """
     vals = _field_values(ev, fm.field)
     if not vals:
         # unknown/absent field never satisfies a positive match; a NEGATED
@@ -89,20 +94,25 @@ def _match_one(fm: FieldMatch, ev: TelemetryEvent) -> bool:
         if fm.field.lower() not in known:
             return False
         return fm.negate
-    hit = False
-    for v in vals:
-        a, b = v.lower(), fm.value.lower()
-        if fm.modifier is None or fm.modifier == Modifier.BASE64URL:
-            hit = hit or (a == b)
-        elif fm.modifier == Modifier.CONTAINS:
-            hit = hit or (b in a)
-        elif fm.modifier == Modifier.STARTSWITH:
-            hit = hit or a.startswith(b)
-        elif fm.modifier == Modifier.ENDSWITH:
-            hit = hit or a.endswith(b)
-        elif fm.modifier == Modifier.RE:
-            # FULLMATCH contract, same as regex_compiler.compile_re
-            hit = hit or re.fullmatch(fm.value, v, re.IGNORECASE) is not None
+    targets = fm.value_list()
+    per_value: list[bool] = []
+    for target in targets:
+        hit = False
+        for v in vals:
+            a, b = v.lower(), target.lower()
+            if fm.modifier is None or fm.modifier == Modifier.BASE64URL:
+                hit = hit or (a == b)
+            elif fm.modifier == Modifier.CONTAINS:
+                hit = hit or (b in a)
+            elif fm.modifier == Modifier.STARTSWITH:
+                hit = hit or a.startswith(b)
+            elif fm.modifier == Modifier.ENDSWITH:
+                hit = hit or a.endswith(b)
+            elif fm.modifier == Modifier.RE:
+                # FULLMATCH contract, same as regex_compiler.compile_re
+                hit = hit or re.fullmatch(target, v, re.IGNORECASE) is not None
+        per_value.append(hit)
+    hit = all(per_value) if fm.all_mode else any(per_value)
     return (not hit) if fm.negate else hit
 
 
@@ -158,10 +168,16 @@ class SigmaMatcher:
 
     def evaluate_condition(self, rule: DetectionRule,
                            held: set[str]) -> bool:
-        """Evaluate the normalized condition text over held block names."""
+        """Evaluate the normalized condition text over held block names.
+
+        Precedence (Phase A fix, mirroring the parser): AND binds
+        tighter than OR; parentheses override. The old evaluator
+        folded `a or b and c` left-to-right into `(a or b) and c`."""
         blocks = self.block_names(rule)
-        tokens = re.findall(r"\w+|\(|\)|\band\b|\bor\b|\bnot\b|AND|OR|NOT",
-                            rule.condition)
+        # tokenize: parens must be SEPARATE tokens ('NOT(' as written by
+        # the parser's render would otherwise swallow the '(')
+        tokens = re.findall(r"\(|\)|\band\b|\bor\b|\bnot\b|\w+",
+                            rule.condition, flags=re.IGNORECASE)
         pos = 0
 
         def peek():
@@ -173,12 +189,21 @@ class SigmaMatcher:
             pos += 1
             return tok.lower()
 
-        def expr() -> bool:
+        # ---- precedence ladder: or_expr < and_expr < term ----------
+        def or_expr() -> bool:
+            node = and_expr()
+            while peek() == "or":
+                take()
+                rhs = and_expr()       # ALWAYS consume the operand's tokens
+                node = node or rhs      # (no short-circuit: pos must advance)
+            return node
+
+        def and_expr() -> bool:
             node = term()
-            while peek() in ("and", "or"):
-                op = take()
-                rhs = term()
-                node = (node and rhs) if op == "and" else (node or rhs)
+            while peek() == "and":
+                take()
+                rhs = term()          # ALWAYS consume the operand's tokens
+                node = node and rhs   # (no short-circuit: pos must advance)
             return node
 
         def term() -> bool:
@@ -187,13 +212,13 @@ class SigmaMatcher:
                 return not term()
             if peek() == "(":
                 take()
-                node = expr()
+                node = or_expr()
                 take()  # ')'
                 return node
             tok = take()
             return tok in held
 
-        result = expr()
+        result = or_expr()
         if pos != len(tokens):
             raise ValueError(f"condition trailing tokens: {rule.condition!r}")
         return result

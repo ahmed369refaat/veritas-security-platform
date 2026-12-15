@@ -116,20 +116,27 @@ class MILPSelector:
         ]
         for a in self.pool.actions:
             if a.requires:
-                # x_a - Σ_dep x_dep ≤ 0  ==  x_a ≤ Σ x_dep  (a needs ≥1 dep;
-                # classic single-dependency case x_a ≤ x_dep is the m=1 form)
-                row = [0.0] * self.n
-                row[self._idx[a.action_id]] = 1.0
+                # Phase A fix: EVERY dependency is required — one row per
+                # dep: x_a ≤ x_dep. The old summed form x_a ≤ Σ x_dep
+                # accepted ONE present dep, letting an action run while
+                # a needed prerequisite was missing.
                 for dep in a.requires:
-                    row[self._idx[dep]] = row[self._idx[dep]] - 1.0
-                constraints.append(LinearConstraint(A=[row], lb=-np.inf, ub=0.0))
+                    row = [0.0] * self.n
+                    row[self._idx[a.action_id]] = 1.0
+                    row[self._idx[dep]] = -1.0
+                    constraints.append(LinearConstraint(A=[row],
+                                                        lb=-np.inf, ub=0.0))
             if a.excludes:
-                # Σ_{p in excludes(a)} x_p + x_a ≤ 1  (pairwise for m=1)
-                row = [0.0] * self.n
-                row[self._idx[a.action_id]] = 1.0
+                # Phase A fix: pairwise exclusions — one row per excluded
+                # action: x_a + x_p ≤ 1. The old summed constraint
+                # x_a + Σ x_p ≤ 1 ALSO banned two excluded actions from
+                # coexisting even when a itself was absent (over-restrictive).
                 for ex in a.excludes:
-                    row[self._idx[ex]] += 1.0
-                constraints.append(LinearConstraint(A=[row], lb=-np.inf, ub=1.0))
+                    row = [0.0] * self.n
+                    row[self._idx[a.action_id]] = 1.0
+                    row[self._idx[ex]] = 1.0
+                    constraints.append(LinearConstraint(A=[row],
+                                                        lb=-np.inf, ub=1.0))
 
         res = milp(
             c=c,
@@ -155,15 +162,17 @@ class MILPSelector:
 
     # ---------------------------------------------------------- verify
     def _verify(self, sel: MILPSelection) -> bool:
-        """Independent Python re-check of feasibility + objective value."""
+        """Independent Python re-check of feasibility + objective value.
+
+        Phase A: requires demands EVERY dep (not any); excludes are
+        pairwise — matching the fixed constraint rows exactly."""
         sel_set = set(sel.selected)
         for a in self.pool.actions:
-            if a.requires and a.action_id in sel_set:
-                if not any(d in sel_set for d in a.requires):
-                    return False
-            if a.excludes and a.action_id in sel_set:
+            if a.action_id in sel_set:
+                if any(d not in sel_set for d in a.requires):
+                    return False        # a missing even one dep -> infeasible
                 if any(e in sel_set for e in a.excludes):
-                    return False
+                    return False        # a coexists with an excluded action
         for a in sel.selected:
             if a not in self._idx:
                 return False

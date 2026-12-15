@@ -39,12 +39,22 @@ jobs:
 
       - name: CLI smoke test (expect exit 1 = findings, by design)
         run: |
-          python3 -m cli_or_api.cli audit tests/data/phase10_cli/rules.yml
+          set +e
+          python3 -m cli_or_api.cli audit tests/data/phase10_cli/rules.yml > /tmp/audit_out.json
           exitcode=$?
+          set -e
           if [ $exitcode -ne 1 ]; then
             echo "::error::audit exit code was $exitcode, expected 1 (findings present)"
             exit 1
           fi
+          python3 - << 'PY'
+          import json
+          d = json.load(open("/tmp/audit_out.json"))
+          assert d["command"] == "audit", "wrong command key"
+          assert any(r["rule_id"] == "sig-dead-proxy" for r in d["dead_rules"]), "dead rule not reported"
+          assert any(g["pattern_id"] == "AP-03" for g in d["kb_coverage_gaps"]), "KB gap not reported"
+          print("CLI smoke OK: dead rule + KB gaps reported, exit 1 by design")
+          PY
 
   js-parity:
     runs-on: ubuntu-latest

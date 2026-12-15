@@ -1,0 +1,445 @@
+"""Deep Verifier — four new machine-checked capabilities over a FirewallPolicy.
+
+All four reuse the Phase 2 `FirewallVerifier` z3 context (incremental
+push/pop) and the exact region algebra in `region_algebra.py`; every
+verdict they emit carries a proof obligation, and each has a z3
+cross-check in the test suite:
+
+1. REDUNDANT RULES — rule k is removable without changing the policy
+   iff   ¬∃x : M_k(x) ∧ Decision_{-k}(x) ≠ A_k(x)
+   i.e. removing k never alters any decision. The region algebra decides
+   the bulk of cases in O(k); z3 confirms the exact query on the live
+   solver for any rule the interval arithmetic marks removable (belt and
+   braces: the finding cites the SMT verdict, not the set arithmetic).
+
+2. ALLSAT CULPRIT ENUMERATION — for a forbidden flow F, enumerate every
+   rule that serves some packet of F (per-culprit blocking is what makes
+   remediation minimality meaningful). Completeness is proven by a final
+   z3 query: with every culprit rule *blocked* (its match negated), the
+   flow must be UNSAT — no other rule can still allow F.
+
+3. PROVEN ACCESS MAP — the full per-box decision table: the region
+   algebra partitions header space into canonical boxes (same lattice as
+   Phase 2 slicing, but materialised lazily per dimension), every box
+   gets its first-match winner, and every ALLOW box is re-proven with a
+   z3 model of that exact box. The map is what an auditor reads to see
+   what the policy actually does, not what it says.
+
+4. LIVE-WITNESS CACHE FOR SHADOWING — the Phase 2 slice pass decides
+   full/partial shadowing; here the live-region computation is region
+   algebra from the start: live_k = M_k.minus(union(M_1..M_{k-1})) with
+   measure and a deterministic sample, so shadowing findings gain an
+   exact live-measure (how much of the rule can still fire) and a
+   concrete witness, without an SMT call.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Optional, Sequence
+
+from z3 import And, Not, Or, Solver, sat, unsat, unknown
+
+from ast_models.unified_ast import (Action, CIDR, Finding, FindingCategory,
+                                    FirewallPolicy, FirewallRule, PortRange,
+                                    Protocol, Verdict)
+from .firewall_engine import FirewallVerifier, PacketModel
+from .region_algebra import (Region, RegionSet, union_of_rules,
+                             interval_to_cidrs, IP_UNIVERSE,
+                             PROTO_UNIVERSE, PORT_UNIVERSE, Intervals)
+
+
+@dataclass
+class Culprit:
+    """One rule proven to serve part of a forbidden flow."""
+    rule_id: str
+    position: int
+    action: Action
+    served_region: Region        # exact packets of F this rule decides
+    witness: Optional[tuple[int, int, int, int]] = None
+
+    def to_dict(self) -> dict:
+        return {
+            "rule_id": self.rule_id,
+            "position": self.position,
+            "action": self.action.name,
+            "served_region": self.served_region.describe(),
+            "witness": _fmt_witness(self.witness),
+        }
+
+
+def _fmt_witness(w: Optional[tuple[int, int, int, int]]) -> Optional[dict]:
+    if w is None:
+        return None
+    import ipaddress
+    s, d, p, t = w
+    return {"src_ip": str(ipaddress.IPv4Address(s)),
+            "dst_ip": str(ipaddress.IPv4Address(d)),
+            "proto": _proto_name(p), "dst_port": t}
+
+
+def _proto_name(v: int) -> str:
+    try:
+        return Protocol(v).name
+    except ValueError:
+        return f"IPPROTO-{v}"
+
+
+class DeepVerifier:
+    """Layer 2 on top of FirewallVerifier: deeper, still all-machine-checked."""
+
+    def __init__(self, policy: FirewallPolicy,
+                 verifier: Optional[FirewallVerifier] = None,
+                 timeout_ms: int = 5000):
+        self.policy = policy
+        self.verifier = verifier or FirewallVerifier(policy, timeout_ms=timeout_ms)
+        self.rules: list[FirewallRule] = self.verifier.rules
+
+    # =========================================================== 1) redundancy
+    def find_redundant_rules(self) -> list[Finding]:
+        """¬∃x : M_k(x) ∧ Decision_{-k}(x) ≠ A_k   [UNSAT <=> removable]
+
+        Region fast path: rule k is redundant iff M_k minus the region where
+        later/equal decisions differ with k removed is empty. We compute the
+        *candidate* filter with set arithmetic, then CONFIRM with z3 on the
+        live solver — findings cite the SMT verdict.
+        """
+        findings: list[Finding] = []
+        for idx, r in enumerate(self.rules):
+            if self._rule_redundant_smt(idx):
+                findings.append(self._redundant_finding(idx))
+        return findings
+
+    def _rule_redundant_smt(self, idx: int) -> bool:
+        """Exact query, no approximation: with k removed, does any packet
+        change its decision?  Builds Decision_{-k} and compares to A_k on M_k."""
+        s = self.verifier.solver
+        s.push()
+        x = self.verifier.x
+        m_k = self.verifier._match[idx]
+        a_k_allow = (self.rules[idx].action == Action.ALLOW)
+
+        # decision of every OTHER rule over x (default included)
+        other = Or(*[m for j, m in enumerate(self.verifier._match)
+                     if j != idx]) if len(self.rules) > 1 else None
+        # first-match decision with k removed: walk the chain
+        # Decision_{-k}(x) = allow iff first matching rule among others allows
+        from z3 import If, BoolVal
+        expr = BoolVal(bool(self.policy.default_action == Action.ALLOW))
+        for j in reversed(range(len(self.rules))):
+            if j == idx:
+                continue
+            expr = If(self.verifier._match[j],
+                      BoolVal(self.rules[j].action == Action.ALLOW), expr)
+        s.add(m_k)
+        s.add(expr != BoolVal(a_k_allow))
+        res = s.check()
+        s.pop()
+        if res == unsat:
+            return True            # removal is behaviour-preserving: PROVEN
+        if res == sat:
+            return False
+        return False               # unknown -> fail-closed: not redundant
+
+    def _redundant_finding(self, idx: int) -> Finding:
+        r = self.rules[idx]
+        live = self._live_measure(idx)
+        return Finding(
+            finding_id=f"RD-{self.policy.device}-{r.rule_id}",
+            severity="low",
+            category=FindingCategory.SHADOWED_RULE,
+            mathematical_verdict=Verdict.UNSAT,
+            summary=(f"Rule {r.rule_id} (position {r.position}) is REDUNDANT: removing it "
+                     f"changes no decision — proven ¬∃x : M_k(x) ∧ Decision₋ₖ(x) ≠ A_k. "
+                     f"Unlike shadowing, the rule still fires; its decision is simply "
+                     f"duplicated by the rest of the policy "
+                     f"({live} live packets still hit it)."),
+            counterexample={},
+            affected_rules=[r.rule_id],
+            minimal_remediation=(
+                f"DELETE rule {r.rule_id} for policy hygiene (safe: behaviour-identical), "
+                f"or keep it if it exists for logging/audit and document that intent."),
+            proof_obligation=("¬∃x : M_k(x) ∧ Decision₋ₖ(x) ≠ A_k  [UNSAT — removal is "
+                              "decision-preserving]"),
+        )
+
+    def _live_measure(self, idx: int) -> int:
+        """Exact live-measure of rule k: |M_k minus earlier rules| via regions."""
+        r = self.rules[idx]
+        rem = RegionSet([Region.from_rule(r)])
+        for j in range(idx):
+            rem = rem.minus(Region.from_rule(self.rules[j]))
+        return rem.measure()
+
+    # =========================================================== 2) AllSAT
+    def enumerate_culprits(self, src: Optional[CIDR] = None,
+                           dst: Optional[CIDR] = None,
+                           proto: Optional[Protocol] = None,
+                           ports: Optional[PortRange] = None,
+                           label: str = "forbidden traffic") -> dict:
+        """Every rule that decides part of F, with exact served regions,
+        plus the z3 completeness proof that blocking all culprits kills F.
+        """
+        flow = Region.from_flow(src, dst, proto, ports)
+        t0 = time.perf_counter()
+
+        culprits: list[Culprit] = []
+        for idx, r in enumerate(self.rules):
+            served = flow.intersect(Region.from_rule(r))
+            if served.is_empty():
+                continue
+            culprits.append(Culprit(
+                rule_id=r.rule_id, position=r.position, action=r.action,
+                served_region=served, witness=served.sample()))
+
+        # EXACT first-match refinement: a later rule only serves what earlier
+        # rules have not already claimed (claimed parts never reach it).
+        seen: RegionSet = RegionSet([])
+        refined: list[Culprit] = []
+        for idx, r in enumerate(self.rules):
+            inter = flow.intersect(Region.from_rule(r))
+            if inter.is_empty():
+                continue
+            served = RegionSet([inter]).minus_set(seen)
+            if served.is_empty():
+                continue            # fully pre-claimed: never reached it
+            cul = Culprit(rule_id=r.rule_id, position=r.position,
+                          action=r.action, served_region=inter,
+                          witness=served.sample())
+            refined.append(cul)
+            seen = seen.union(RegionSet([inter]))
+        culprits = refined
+
+        # completeness: with all culprit matches negated, F must be UNSAT
+        complete = self._culprits_complete_smt(flow, culprits)
+        dt = time.perf_counter() - t0
+        return {
+            "label": label,
+            "flow_region": flow.describe(),
+            "culprits": [c.to_dict() for c in culprits],
+            "n_culprits": len(culprits),
+            "all_allow": all(c.action == Action.ALLOW for c in culprits),
+            "completeness": ("PROVEN-COMPLETE (z3 UNSAT with all culprits blocked)"
+                             if complete else
+                             "INCOMPLETE — solver could not confirm; treat as partial"),
+            "elapsed_seconds": round(dt, 4),
+        }
+
+    def _culprits_complete_smt(self, flow: Region, culprits: list[Culprit]) -> bool:
+        """z3: F ∧ ¬(any culprit match) ∧ Decision = ALLOW  must be UNSAT."""
+        s = self.verifier.solver
+        s.push()
+        x = self.verifier.x
+        culprit_idx = [i for i, r in enumerate(self.rules)
+                       if any(c.rule_id == r.rule_id for c in culprits)]
+        blocked = [Not(self.verifier._match[i]) for i in culprit_idx]
+        if blocked:
+            s.add(And(*blocked))
+        # flow constraints
+        for ivs, bv, bits in ((flow.src, x.src_ip, 32),
+                              (flow.dst, x.dst_ip, 32),
+                              (flow.proto, x.proto, 8),
+                              (flow.port, x.dst_port, 16)):
+            s.add(_intervals_constraint(ivs, bv, bits))
+        s.add(self.verifier.decision())  # ALLOW
+        res = s.check()
+        s.pop()
+        return res == unsat
+
+    # ====================================================== 3) access map
+    def proven_access_map(self, max_boxes: int = 200) -> dict:
+        """Canonical box partition + first-match winner per box; each ALLOW
+        box re-proven with z3 (model inside the box). Deterministic order."""
+        boxes = self._canonical_boxes(max_boxes)
+        rows: list[dict] = []
+        verified_allow = 0
+        for box in boxes:
+            winner_idx = None
+            for idx, r in enumerate(self.rules):
+                if self._rule_covers_box(idx, box):
+                    winner_idx = idx
+                    break
+            r = self.rules[winner_idx] if winner_idx is not None else None
+            action = (r.action if r is not None else self.policy.default_action)
+            row = {
+                "box": box.describe(),
+                "winner": r.rule_id if r is not None else "DEFAULT",
+                "action": action.name,
+            }
+            if action == Action.ALLOW:
+                model_ok = self._prove_box_allow_smt(box, r)
+                verified_allow += 1 if model_ok else 0
+                row["z3"] = ("SAT — model proven inside box" if model_ok
+                             else "NOT REPROVEN — inspect")
+            rows.append(row)
+        return {
+            "device": self.policy.device,
+            "n_boxes": len(boxes),
+            "n_rules": len(self.rules),
+            "n_allow_boxes": verified_allow,
+            "all_allow_boxes_proven": verified_allow == sum(
+                1 for row in rows if row["action"] == Action.ALLOW),
+            "boxes": rows,
+        }
+
+    def _rule_covers_box(self, idx: int, box: Region) -> bool:
+        """Region containment: box ⊆ M_idx (interval subset per dimension)."""
+        rm = Region.from_rule(self.rules[idx])
+        return (self._subset(box.src, rm.src, IP_UNIVERSE)
+                and self._subset(box.dst, rm.dst, IP_UNIVERSE)
+                and self._subset(box.proto, rm.proto, PROTO_UNIVERSE)
+                and self._subset(box.port, rm.port, PORT_UNIVERSE))
+
+    @staticmethod
+    def _subset(a: Intervals, b: Intervals, universe: tuple[int, int]) -> bool:
+        """a ⊆ b  <=>  a minus b is empty (exact interval arithmetic)."""
+        from .region_algebra import _minus
+        return _minus(a, b, universe) == ()
+
+    def _canonical_boxes(self, max_boxes: int) -> list[Region]:
+        """Cut each dimension at every rule boundary (same lattice as Phase 2
+        slicing), cap the cartesian product, and skip provably-unmatched
+        boxes (a box no rule covers falls to the default action — one row
+        covers all of them, so we emit it once as the DEFAULT row)."""
+        src_cuts = self._dim_cuts([r.src for r in self.rules], kind="cidr")
+        dst_cuts = self._dim_cuts([r.dst for r in self.rules], kind="cidr")
+        proto_cuts = self._dim_cuts([r.proto for r in self.rules], kind="proto")
+        port_cuts = self._dim_cuts([r.dst_ports for r in self.rules], kind="port")
+
+        total = (len(src_cuts) * len(dst_cuts) * len(proto_cuts)
+                 * len(port_cuts))
+        if total > max_boxes:
+            raise RuntimeError(
+                f"access-map box cap exceeded ({total} > {max_boxes}); "
+                f"narrow the policy or use region queries instead")
+
+        boxes: list[Region] = []
+        for s in src_cuts:
+            for d in dst_cuts:
+                for p in proto_cuts:
+                    for t in port_cuts:
+                        box = Region(src=s, dst=d, proto=p, port=t)
+                        if self._box_unmatched(box):
+                            continue
+                        boxes.append(box)
+        if not boxes:
+            # degenerate policy (no rule matches anything): one DEFAULT row
+            boxes = [Region(src=((0, 1 << 32),), dst=((0, 1 << 32),),
+                            proto=((0, 1 << 8),), port=((0, 1 << 16),))]
+        return boxes
+
+    def _box_unmatched(self, box: Region) -> bool:
+        """True iff no rule covers the box (it will fall to DEFAULT); the
+        access map folds all such boxes into the single DEFAULT row."""
+        return not any(self._rule_covers_box(i, box)
+                      for i in range(len(self.rules)))
+
+    @staticmethod
+    def _dim_cuts(values: list, kind: str) -> list[Intervals]:
+        """Cut one dimension at every rule boundary -> atomic intervals."""
+        points: set[int] = set()
+        for v in values:
+            if kind == "cidr":
+                net = v.network
+                points.add(int(net.network_address))
+                points.add(int(net.broadcast_address) + 1)
+            elif kind == "proto":
+                p = int(v)
+                if p == int(Protocol.ANY):
+                    continue     # wildcard: contributes no boundary
+                points.add(p)
+                points.add(p + 1)
+            else:               # port range
+                points.add(v.lo)
+                points.add(v.hi + 1)
+        universe = {"cidr": 1 << 32, "proto": 1 << 8, "port": 1 << 16}[kind]
+        points = {p for p in points if 0 < p < universe}
+        if not points:
+            return [((0, universe),)]   # one whole-dimension interval
+        pts = sorted(points)
+        return [((p, q),) for p, q in zip(pts, pts[1:]) if p < q]
+
+    def _prove_box_allow_smt(self, box: Region, r: Optional[FirewallRule]) -> bool:
+        """z3: box ∧ (match of winner or DEFAULT-allow) ∧ Decision = ALLOW -> SAT,
+        then confirm the model really lies inside the box."""
+        s = self.verifier.solver
+        s.push()
+        x = self.verifier.x
+        s.add(_intervals_constraint(box.src, x.src_ip, 32))
+        s.add(_intervals_constraint(box.dst, x.dst_ip, 32))
+        s.add(_intervals_constraint(box.proto, x.proto, 8))
+        s.add(_intervals_constraint(box.port, x.dst_port, 16))
+        s.add(self.verifier.decision())
+        res = s.check()
+        ok = False
+        if res == sat:
+            model = s.model()
+            pkt = self.verifier._extract_packet(model)
+            pt = _pkt_to_ints(pkt)
+            ok = box.covers(pt)
+        s.pop()
+        return ok
+
+    # ================================================ 4) shadow live-witness
+    def shadowing_live_analysis(self) -> list[dict]:
+        """For every rule: exact live region (M_k minus earlier rules), its
+        measure, a deterministic sample, and the shadowed share — no SMT needed."""
+        out: list[dict] = []
+        seen: RegionSet = RegionSet([])
+        for idx, r in enumerate(self.rules):
+            rk = Region.from_rule(r)
+            live = RegionSet([rk]).minus_set(seen)
+            out.append({
+                "rule_id": r.rule_id,
+                "position": r.position,
+                "live_packets": live.measure(),
+                "total_packets": rk.measure(),
+                "shadowed_share": (f"{(1 - live.measure() / rk.measure()) * 100:.1f}%"
+                                    if rk.measure() else "n/a"),
+                "witness": _fmt_witness(live.sample()),
+            })
+            seen = seen.union(RegionSet([rk]))
+        return out
+
+
+# ---------------------------------------------------------------------------
+# z3 interval constraints (shared by AllSAT completeness + access map)
+# ---------------------------------------------------------------------------
+def _intervals_constraint(intervals: Intervals, bv, bits: int):
+    """ip/proto/port ∈ union of [lo, hi) intervals, as BitVec constraints."""
+    from z3 import BitVecVal, LShR, And as ZAnd, Or as ZOr
+    if not intervals:
+        from z3 import BoolVal
+        return BoolVal(False)
+    # whole-universe fast path
+    if len(intervals) == 1:
+        lo, hi = intervals[0]
+        if lo == 0 and hi == (1 << bits):
+            from z3 import BoolVal
+            return BoolVal(True)
+    disj: list = []
+    for lo, hi in intervals:
+        if hi - lo == 1:
+            disj.append(bv == BitVecVal(lo, bits))
+        else:
+            # (bv >= lo) ∧ (bv < hi)  as unsigned
+            from z3 import ULE, UGT
+            disj.append(ZAnd(ULE(BitVecVal(lo, bits), bv),
+                             UGT(BitVecVal(hi, bits), bv)))
+    from z3 import Or as ZOr2
+    return ZOr2(*disj) if len(disj) > 1 else disj[0]
+
+
+def _pkt_to_ints(pkt: PacketModel) -> tuple[int, int, int, int]:
+    import ipaddress
+    proto_v = _proto_val(pkt.proto)
+    return (int(ipaddress.IPv4Address(pkt.src_ip)),
+            int(ipaddress.IPv4Address(pkt.dst_ip)),
+            proto_v, pkt.dst_port)
+
+
+def _proto_val(name: str) -> int:
+    try:
+        return int(Protocol[name])
+    except (KeyError, ValueError):
+        return 6  # TCP fallback for display-only

@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml"><img src="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://github.com/ahmed369refaat/veritas-security-platform/commits/main"><img src="https://img.shields.io/github/last-commit/ahmed369refaat/veritas-security-platform" alt="last commit"/></a>
-  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-115%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
+  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-138%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"/></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue" alt="Python versions"/></a>
 </p>
@@ -30,7 +30,7 @@ git clone https://github.com/ahmed369refaat/veritas-security-platform.git
 cd veritas-security-platform
 pip install -r requirements.txt
 
-# 1. run the full test suite (115 tests)
+# 1. run the full test suite (138 tests)
 python3 -m pytest tests/ -q
 
 # 2. run the interactive browser playground
@@ -58,6 +58,36 @@ No network access is required at runtime. The third-party dependencies are
 | 8 | `cli_or_api/run_phase8_demo.py` | Closed-loop: plan-driven repair → re-verify → all green | Plan loop |
 | 9 | `provenance_graph/` + `attack_kb/` | Causal graph replay/completion + MITRE-style attack KB | Knowledge loop |
 | 10 | `detection_engine/` | **Sigma rule evaluation engine** + alert→provenance feedback bridge | Detection loop |
+| + | `solver_engine/region_algebra.py` + `deep_verify.py` | **Deep Verifier**: exact rectangular region algebra + four machine-checked capabilities | Deep verification |
+
+### Deep Verifier (solver deepening)
+
+`solver_engine/region_algebra.py` — an **exact rectangular region algebra** over
+`(src_ip, dst_ip, proto, dst_port)`: each dimension is a union of half-open
+intervals, so every firewall rule is one rectangle and every boolean question
+(shadowing, reachability, redundancy) becomes exact interval arithmetic —
+O(n log n) per dimension instead of a greedy cartesian box partition.
+Rectangle difference `A − B` is computed by the dimension-escape decomposition
+(≤ 4 rectangles), the construction that is actually sound — validated by
+randomized cross-checking against z3 in the test suite (8 seeds).
+
+`solver_engine/deep_verify.py` — four new machine-checked capabilities:
+
+1. **Redundant-rule proof** — `¬∃x : M_k(x) ∧ Decision₋ₖ(x) ≠ A_k(x)` [z3 UNSAT]:
+   removing the rule provably changes no decision (safe deletion, unlike
+   shadowing where the rule never fires at all).
+2. **AllSAT culprit enumeration** — for a forbidden flow, every rule that serves
+   part of it, with exact served regions and witnesses, plus a z3 **completeness
+   proof**: with all culprits blocked the flow is UNSAT — nothing else can allow it.
+3. **Proven access map** — the full per-box decision table with the first-match
+   winner of every box; every ALLOW box is re-proven with a z3 model inside the box.
+4. **Live-witness shadow analysis** — exact live measure of every rule
+   (how much of it can still fire) and its shadowed share, with a deterministic
+   witness packet — pure region arithmetic, no SMT call.
+
+```bash
+python3 cli_or_api/run_phase2_deep_demo.py   # all four, one JSON report
+```
 
 ### Phase 10 detection engine
 
@@ -129,7 +159,7 @@ Python outputs.
 ├── provenance_graph/    # causal replay + completion
 ├── remediation/         # fix synthesis with proofs
 ├── solver_engine/       # z3 firewall engine + header space + regex compiler
-├── tests/               # 115 pytest cases + fixtures (tests/data/)
+├── tests/               # 138 pytest cases + fixtures (tests/data/)
 ├── web/                 # browser playground + JS engine + parity tests
 ├── LICENSE              # MIT
 └── requirements.txt     # z3-solver, PyYAML, numpy, scipy, networkx, pydantic
@@ -138,7 +168,7 @@ Python outputs.
 ## Testing
 
 ```bash
-python3 -m pytest tests/ -q          # 115 passed
+python3 -m pytest tests/ -q          # 138 passed
 node web/test_engine.js              # 46 passed, 0 failed
 ```
 

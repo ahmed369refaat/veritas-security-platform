@@ -32,6 +32,7 @@ from decision_optimizer import (ActionPool, InterdictionEdge,
                                 ParetoPlanner, RemediationAction)
 
 DL = Path(os.environ.get("VERITAS_OUT", "reports"))
+DL.mkdir(parents=True, exist_ok=True)
 
 
 # ---------------------------------------------------------------------------

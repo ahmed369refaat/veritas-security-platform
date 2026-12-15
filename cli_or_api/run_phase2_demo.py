@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 DL = Path(os.environ.get("VERITAS_OUT", "reports"))
+DL.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ast_models.unified_ast import CIDR, PortRange, Protocol

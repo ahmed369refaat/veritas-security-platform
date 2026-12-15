@@ -24,6 +24,7 @@ from parsers.firewall_parser import FirewallParser
 from solver_engine.firewall_engine import FirewallVerifier
 
 DL = Path(os.environ.get("VERITAS_OUT", "reports"))
+DL.mkdir(parents=True, exist_ok=True)
 from zeroday_containment import (AttackGraph, AttackGraphEdge,
                                  AttackGraphNode, BlastRadiusAnalyzer,
                                  BaselineGraph, EdgeKind, InvariantGuard,

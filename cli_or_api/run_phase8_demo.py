@@ -32,6 +32,7 @@ from remediation import (ACTION_PATCH_TABLE, ClosedLoopVerifier,
 from remediation.closed_loop import finding_key
 
 DL = Path(os.environ.get("VERITAS_OUT", "reports"))
+DL.mkdir(parents=True, exist_ok=True)
 DATA = Path(__file__).resolve().parents[1] / "tests" / "data"
 
 

@@ -30,6 +30,7 @@ from attack_kb import AttackKB, KnowledgeBridge
 from provenance_graph import GraphCompleter, ProvenanceReplayer
 
 DL = Path(os.environ.get("VERITAS_OUT", "reports"))
+DL.mkdir(parents=True, exist_ok=True)
 DATA = Path(__file__).resolve().parents[1] / "tests" / "data"
 T0 = 1_700_000_000.0
 

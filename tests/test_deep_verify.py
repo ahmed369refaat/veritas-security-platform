@@ -394,6 +394,108 @@ def test_semantic_diff_random_parity_with_z3():
                 f"trial={trial} row={row}: z3 sees no flip but grid does")
 
 
+# ============================================================== capability 6
+def _flow_region():
+    return Region.from_flow(CIDR.parse("172.16.10.0/24"),
+                            CIDR.parse("10.0.20.0/24"),
+                            Protocol.TCP, PortRange(lo=3306, hi=3306))
+
+
+def _patched_policy(policy, extra_rules) -> FirewallPolicy:
+    return FirewallPolicy(device=policy.device,
+                          rules=tuple(extra_rules) + tuple(policy.rules),
+                          default_action=policy.default_action)
+
+
+def test_minimal_repair_ideal_patch_certificates(policy):
+    """Deny exactly the hole: closed (z3), confined (Δ ⊆ F), minimal
+    (Δ = R* = 65,536 packets) — the full three-flag certificate."""
+    deep = DeepVerifier(policy)
+    ideal = FirewallRule(rule_id="block-guest-db", position=1,
+                         action=Action.DENY,
+                         src=CIDR.parse("172.16.10.0/24"),
+                         dst=CIDR.parse("10.0.20.0/24"),
+                         proto=Protocol.TCP,
+                         dst_ports=PortRange(lo=3306, hi=3306))
+    res = deep.certified_minimal_repair(
+        _patched_policy(policy, [ideal]), _flow_region(),
+        label="Guest VLAN -> DB MySQL")
+    assert res["closed"] and res["confined"] and res["minimal"]
+    assert res["r_star_packets"] == 65536
+    assert res["delta_packets"] == 65536
+    assert res["delta_out_f"] == 0
+    assert res["overblocked_packets"] == 0
+    assert res["verdict"].startswith("MINIMAL REPAIR")
+
+
+def test_minimal_repair_wider_src_is_semantically_minimal(policy):
+    """The theorem in practice: a patch textually broader than the hole
+    (source /16 instead of /24) still certifies MINIMAL — the extra
+    sources were never allowed, so their decisions never changed.
+    Minimality is over DECISIONS, not over rule text."""
+    deep = DeepVerifier(policy)
+    wide = FirewallRule(rule_id="block-guest-db-wide", position=1,
+                        action=Action.DENY,
+                        src=CIDR.parse("172.16.0.0/16"),
+                        dst=CIDR.parse("10.0.20.0/24"),
+                        proto=Protocol.TCP,
+                        dst_ports=PortRange(lo=3306, hi=3306))
+    res = deep.certified_minimal_repair(
+        _patched_policy(policy, [wide]), _flow_region())
+    assert res["closed"] and res["confined"] and res["minimal"]
+    assert res["delta_packets"] == res["r_star_packets"] == 65536
+
+
+def test_minimal_repair_partial_closure_is_not_closed(policy):
+    """Denying only half the hole (source /25): Δ ⊂ R* and Δ ⊆ F, so
+    confined holds but the z3 closure check FAILS — packets of F are
+    still allowed. The certificate reports the unclosed remainder."""
+    deep = DeepVerifier(policy)
+    partial = FirewallRule(rule_id="half-hole", position=1,
+                           action=Action.DENY,
+                           src=CIDR.parse("172.16.10.128/25"),
+                           dst=CIDR.parse("10.0.20.0/24"),
+                           proto=Protocol.TCP,
+                           dst_ports=PortRange(lo=3306, hi=3306))
+    res = deep.certified_minimal_repair(
+        _patched_policy(policy, [partial]), _flow_region())
+    assert not res["closed"]
+    assert res["confined"]
+    assert res["delta_packets"] == 32768  # exactly half the hole flipped
+    assert res["r_star_packets"] == 65536
+    assert res["verdict"].startswith("NOT CLOSED")
+
+
+def test_minimal_repair_out_of_scope_change_is_not_confined(policy):
+    """Closing the hole AND allowing an unrelated DENIED flow in the
+    same bundle: closure passes (F is denied) but Δ escapes F — the
+    certificate catches the collateral change the bundle smuggled in.
+    (192.168.1.0/24 -> 10.0.20.0/24:8080 is genuinely denied before —
+    the default action swallows it — so the smuggled allow flips it.)"""
+    deep = DeepVerifier(policy)
+    hole_fix = FirewallRule(rule_id="block-guest-db", position=1,
+                            action=Action.DENY,
+                            src=CIDR.parse("172.16.10.0/24"),
+                            dst=CIDR.parse("10.0.20.0/24"),
+                            proto=Protocol.TCP,
+                            dst_ports=PortRange(lo=3306, hi=3306))
+    side_effect = FirewallRule(rule_id="smuggled-allow", position=2,
+                               action=Action.ALLOW,
+                               src=CIDR.parse("192.168.1.0/24"),
+                               dst=CIDR.parse("10.0.20.0/24"),
+                               proto=Protocol.TCP,
+                               dst_ports=PortRange(lo=8080, hi=8080))
+    res = deep.certified_minimal_repair(
+        _patched_policy(policy, [hole_fix, side_effect]), _flow_region())
+    assert res["closed"]          # the hole itself IS closed
+    assert not res["confined"]    # ...but collateral Δ outside F
+    assert res["delta_out_f"] > 0
+    assert res["outside_witnesses"], "must cite a concrete packet"
+    w = res["outside_witnesses"][0]["witness"]
+    assert w["src_ip"] == "192.168.1.0" and w["dst_port"] == 8080
+    assert res["verdict"].startswith("CLOSED but")
+
+
 # ============================================================ scalability
 def test_region_algebra_scales_to_500_rules():
     """Realistic-zone 500-rule policy: shared cell grid, no z3 involved."""

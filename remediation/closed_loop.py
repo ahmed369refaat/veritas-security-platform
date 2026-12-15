@@ -73,6 +73,9 @@ class ClosedLoopResult:
     # cell grid, plus the intended-change containment check.
     semantic_diff: Optional[dict] = None
     diff_confined: Optional[bool] = None
+    # Capability 6: three-flag minimality certificate for the bundle's
+    # target flow (closed/confined/minimal) when the bundle closes one.
+    minimality: Optional[dict] = None
 
 
 def finding_key(f: Finding) -> tuple:
@@ -169,6 +172,30 @@ class ClosedLoopVerifier:
                 f"semantic diff: {res.semantic_diff['verdict']}")
         except Exception as exc:  # diff is a proof add-on, never blocks the loop
             res.notes.append(f"semantic diff unavailable: {exc}")
+
+        # Certified minimality: if the bundle DENIES a forbidden flow F
+        # (the InsertRule patches carry the flow they close), grade the
+        # repair on the three-flag certificate — closed (z3), confined
+        # and minimal (grid). This is the machine-checked answer to
+        # "did the fix change exactly what it had to and nothing else".
+        try:
+            from solver_engine.deep_verify import DeepVerifier
+            from solver_engine.region_algebra import Region
+            ins = [p for p in bundle.patches
+                   if p.__class__.__name__ == "InsertRule"]
+            if ins:
+                # the flow the bundle set out to close (tightest patch
+                # rectangle: one certificate per bundle covers it)
+                p0 = ins[0]
+                flow = Region.from_flow(p0.src, p0.dst, p0.proto,
+                                        p0.dst_ports)
+                res.minimality = DeepVerifier(self.policy). \
+                    certified_minimal_repair(patched_policy, flow,
+                                             label="bundle target flow")
+                res.notes.append(
+                    f"minimality: {res.minimality['verdict']}")
+        except Exception as exc:  # certificate is an add-on too
+            res.notes.append(f"minimality certificate unavailable: {exc}")
 
         res.after_findings = (self.phase2_findings(patched_policy)
                                + self.phase6_findings(patched_policy, patched_graph))

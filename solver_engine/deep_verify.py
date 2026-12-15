@@ -488,6 +488,160 @@ class DeepVerifier:
             "elapsed_seconds": round(dt, 4),
         }
 
+    # ===================================== 6) certified minimal repair
+    def certified_minimal_repair(self, patched: FirewallPolicy,
+                                 flow: Region,
+                                 label: str = "forbidden flow",
+                                 max_cells: int = 2_000_000) -> dict:
+        """Machine-checked minimality certificate for a repair.
+
+        For a forbidden flow F (the region the operator wants DENIED):
+          R* = { x ∈ F : Decision_before(x) = ALLOW }   (the true hole)
+        A candidate patch is graded on three proofs computed by TWO
+        independent engines:
+
+          closed    — z3 on the patched policy: NO packet of F is allowed.
+          confined  — grid arithmetic: Δ ⊆ F (no collateral outside F).
+          minimal   — grid arithmetic: Δ = R* exactly (Δ computed on the
+                      same shared cell grid as R*).
+
+        Theorem (why the three flags agree): with closed holding, every
+        hole packet of F flips ALLOW→DENY, and DENY→ALLOW inside F is
+        impossible; with confined holding Δ ⊆ F; decision flips of
+        non-hole packets inside F are impossible too — hence closed ∧
+        confined ⟺ Δ = R* = minimal. The two grid flags and the z3 flag
+        are computed by different engines, so their agreement is itself
+        the cross-validated certificate: a disagreement would expose an
+        engine bug, not a policy fact. Consequence worth stating out
+        loud: minimality here is SEMANTIC — a patch textually broader
+        than the hole (e.g. a wider source CIDR whose extra sources were
+        never allowed) still certifies minimal, because those packets'
+        decisions never changed.
+
+        `overblocked_witnesses`/`outside_witnesses` carry concrete
+        counterexample packets whenever a flag fails, so the operator
+        sees exactly which packets make the patch non-minimal or
+        non-confined.
+        """
+        t0 = time.perf_counter()
+
+        # --- ONE shared grid over: policy A rules + policy B rules + F ----
+        # so every quantity below (R*, Δ, Δ∩F, Δ∖F) lives in the SAME cell
+        # coordinate system and the set comparisons are sound.
+        rules_b = patched.active_rules()
+        regs2 = ([Region.from_rule(r) for r in self.rules]
+                 + [Region.from_rule(r) for r in rules_b] + [flow])
+        grid2 = _CellGrid(regs2, max_cells=max_cells)
+        n_a, n_b = len(self.rules), len(rules_b)
+        flow_cells2 = grid2.cell_set(n_a + n_b)
+
+        def decision_map(n_rules: int, offset: int, rules) -> dict[int, int]:
+            cov: set[int] = set()
+            out: dict[int, int] = {}
+            for k in range(n_rules):
+                mine = grid2.cell_set(offset + k)
+                act = 1 if rules[k].action == Action.ALLOW else -1
+                for c in mine - cov:
+                    out[c] = act
+                cov |= mine
+            return out
+
+        map_a = decision_map(n_a, 0, self.rules)
+        map_b = decision_map(n_b, n_a, rules_b)
+        da = 1 if self.policy.default_action == Action.ALLOW else -1
+        db = 1 if patched.default_action == Action.ALLOW else -1
+
+        # --- R*: packets of F currently allowed (the true hole) ---------
+        hole_cells: set[int] = set()
+        for c in flow_cells2:
+            if map_a.get(c, da) > 0:
+                hole_cells.add(c)
+        r_star = grid2.measure_of(hole_cells)
+
+        # --- Δ of the patch (exhaustive, same coordinate system) --------
+        delta_cells: set[int] = set()
+        for c in set(map_a) | set(map_b):
+            if map_a.get(c, da) != map_b.get(c, db):
+                delta_cells.add(c)
+        delta_in_f = delta_cells & flow_cells2
+        delta_out_f = delta_cells - flow_cells2
+
+        confined = not delta_out_f
+        # minimal: Δ = R* as cell sets on the SAME grid. Theorem above:
+        # closed (z3) ∧ confined (grid) ⟺ this equality, so the three
+        # flags are one theorem witnessed by two independent engines.
+        minimal = delta_cells == hole_cells
+
+        # --- closed: z3 on the patched policy ---------------------------
+        v_p = FirewallVerifier(patched, timeout_ms=self.verifier.timeout_ms)
+        s = v_p.solver
+        s.push()
+        x = v_p.x
+        for ivs, bv, bits in ((flow.src, x.src_ip, 32),
+                              (flow.dst, x.dst_ip, 32),
+                              (flow.proto, x.proto, 8),
+                              (flow.port, x.dst_port, 16)):
+            s.add(_intervals_constraint(ivs, bv, bits))
+        s.add(v_p.decision())          # ALLOW must be impossible on F
+        closed = s.check() == unsat
+        s.pop()
+
+        # over-blocked witnesses: packets of F newly denied that were holes
+        # are the intended flip; anything else inside F is over-blocking
+        over = delta_in_f - hole_cells if delta_in_f else set()
+        over_rows: list[dict] = []
+        for c in sorted(over)[:20]:
+            over_rows.append({
+                "changed_packets": grid2.measure_of({c}),
+                "decision_before":
+                    "ALLOW" if map_a.get(c, da) > 0 else "DENY",
+                "decision_after":
+                    "ALLOW" if map_b.get(c, db) > 0 else "DENY",
+                "witness": _fmt_witness(grid2.witness_of({c})),
+            })
+        outside_rows: list[dict] = []
+        for c in sorted(delta_out_f)[:20]:
+            outside_rows.append({
+                "changed_packets": grid2.measure_of({c}),
+                "decision_before":
+                    "ALLOW" if map_a.get(c, da) > 0 else "DENY",
+                "decision_after":
+                    "ALLOW" if map_b.get(c, db) > 0 else "DENY",
+                "witness": _fmt_witness(grid2.witness_of({c})),
+            })
+
+        if closed and minimal:
+            verdict = ("MINIMAL REPAIR — closed by z3 (no F packet allowed) "
+                       "and Δ = R* exactly on the grid: the least "
+                       "disturbance that closes the hole. Note minimality "
+                       "is SEMANTIC: broader patch text whose extra packets "
+                       "were already denied still certifies minimal.")
+        elif closed and confined:
+            verdict = ("CLOSED + CONFINED but not minimal: flips non-hole "
+                       f"packets inside F ({grid2.measure_of(over)} packets)")
+        elif closed:
+            verdict = "CLOSED but Δ escapes F (out-of-scope changes)"
+        else:
+            verdict = "NOT CLOSED: some packets of F are still allowed"
+
+        dt = time.perf_counter() - t0
+        return {
+            "label": label,
+            "device": self.policy.device,
+            "r_star_packets": r_star,
+            "delta_packets": grid2.measure_of(delta_cells),
+            "delta_in_f": grid2.measure_of(delta_in_f),
+            "delta_out_f": grid2.measure_of(delta_out_f),
+            "overblocked_packets": grid2.measure_of(over),
+            "closed": closed,
+            "confined": confined,
+            "minimal": minimal,
+            "verdict": verdict,
+            "overblocked_witnesses": over_rows,
+            "outside_witnesses": outside_rows,
+            "elapsed_seconds": round(dt, 4),
+        }
+
 
 # ---------------------------------------------------------------------------
 # _CellGrid: the uniform-grid representation that cannot blow up

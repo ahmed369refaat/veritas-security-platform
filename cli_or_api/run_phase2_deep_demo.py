@@ -1,4 +1,4 @@
-"""Deep Verify demo — the five DeepVerifier capabilities on the lab policy.
+"""Deep Verify demo — the six DeepVerifier capabilities on the lab policy.
 
 Runs: redundancy sweep (z3 per rule), AllSAT culprit enumeration with the
 completeness proof, the proven access map (every ALLOW box re-proven with a
@@ -80,6 +80,27 @@ def main() -> None:
                                  default_action=policy.default_action)
         diff_hygiene = deep.semantic_diff(pol_hyg)
 
+    # 6) certified minimal repair: the three-flag certificate for the
+    # hole-blocking patch (closed by z3, confined and minimal by grid)
+    from solver_engine.region_algebra import Region
+    flow = Region.from_flow(CIDR.parse("172.16.10.0/24"),
+                            CIDR.parse("10.0.20.0/24"),
+                            Protocol.TCP, PortRange(lo=3306, hi=3306))
+    cert = deep.certified_minimal_repair(
+        pol_after, flow, label="Guest VLAN -> DB MySQL (the planted hole)")
+    # ...and how the certificate REFUSES a smuggled collateral change
+    smuggle = FirewallRule(rule_id="smuggled-allow", position=2,
+                           action=Action.ALLOW,
+                           src=CIDR.parse("192.168.1.0/24"),
+                           dst=CIDR.parse("10.0.20.0/24"),
+                           proto=Protocol.TCP,
+                           dst_ports=PortRange(lo=8080, hi=8080))
+    pol_bad = FirewallPolicy(device=policy.device,
+                             rules=(deny, smuggle) + policy.rules,
+                             default_action=policy.default_action)
+    cert_bad = deep.certified_minimal_repair(
+        pol_bad, flow, label="hole fix WITH smuggled collateral allow")
+
     dt = time.perf_counter() - t0
     report = {
         "device": policy.device,
@@ -100,6 +121,10 @@ def main() -> None:
             "hole_block": diff,
             "redundant_delete": diff_hygiene,
         },
+        "minimality": {
+            "hole_block": cert,
+            "with_smuggled_allow": cert_bad,
+        },
     }
     out = DL / "phase2_deep_report.json"
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False))
@@ -112,6 +137,10 @@ def main() -> None:
     print(f"  semantic diff   : {diff['verdict']}")
     if diff_hygiene:
         print(f"  hygiene diff    : {diff_hygiene['verdict']}")
+    print(f"  minimality      : closed={cert['closed']} "
+          f"confined={cert['confined']} minimal={cert['minimal']}")
+    print(f"  smuggle check   : confined={cert_bad['confined']} "
+          f"({cert_bad['verdict']})")
 
 
 if __name__ == "__main__":

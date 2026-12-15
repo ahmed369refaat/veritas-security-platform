@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml"><img src="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://github.com/ahmed369refaat/veritas-security-platform/commits/main"><img src="https://img.shields.io/github/last-commit/ahmed369refaat/veritas-security-platform" alt="last commit"/></a>
-  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-142%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
+  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-146%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"/></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue" alt="Python versions"/></a>
 </p>
@@ -30,7 +30,7 @@ git clone https://github.com/ahmed369refaat/veritas-security-platform.git
 cd veritas-security-platform
 pip install -r requirements.txt
 
-# 1. run the full test suite (142 tests)
+# 1. run the full test suite (146 tests)
 python3 -m pytest tests/ -q
 
 # 2. run the interactive browser playground
@@ -91,9 +91,17 @@ randomized cross-checking against z3 in the test suite (8 seeds).
    hole-blocking patch yields Δ confined to exactly the intended flow.
    The Phase 8 closed loop now records this diff as the patch's
    decision-preserving / confined-change proof.
+6. **Certified minimal repair** — a three-flag certificate for a repair
+   against a forbidden flow F: `closed` (z3 on the patched policy: no
+   packet of F is allowed), `confined` (grid: Δ ⊆ F) and `minimal`
+   (grid: Δ = R\*, where R\* is the true hole — F's currently-allowed
+   packets). The flags come from two independent engines, so their
+   agreement is itself cross-validated. Minimality is SEMANTIC: a
+   textually broader patch whose extra packets were already denied still
+   certifies minimal — what matters is decisions changed, not rule text.
 
 ```bash
-python3 cli_or_api/run_phase2_deep_demo.py   # all five, one JSON report
+python3 cli_or_api/run_phase2_deep_demo.py   # all six, one JSON report
 ```
 
 ### Phase 10 detection engine
@@ -166,7 +174,7 @@ Python outputs.
 ├── provenance_graph/    # causal replay + completion
 ├── remediation/         # fix synthesis with proofs
 ├── solver_engine/       # z3 firewall engine + header space + regex compiler
-├── tests/               # 142 pytest cases + fixtures (tests/data/)
+├── tests/               # 146 pytest cases + fixtures (tests/data/)
 ├── web/                 # browser playground + JS engine + parity tests
 ├── LICENSE              # MIT
 └── requirements.txt     # z3-solver, PyYAML, numpy, scipy, networkx, pydantic

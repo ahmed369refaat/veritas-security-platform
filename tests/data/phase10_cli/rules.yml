@@ -1,0 +1,49 @@
+id: sig-web-shell
+title: web server spawns shell
+logsource: {category: process_creation}
+detection:
+    sel:
+        Image|re: '/bin/(sh|bash)'
+    filter_benign:
+        User: nginx-monitor
+    condition: sel and not filter_benign
+---
+id: sig-netcat-pivot
+title: shell spawns network pivot tool
+logsource: {category: process_creation}
+detection:
+    sel:
+        Image: nc
+    condition: sel
+---
+id: sig-dmz-db-lateral
+title: DMZ host connects to DB port
+logsource: {category: network_connection}
+detection:
+    sel:
+        DestinationPort: 3306
+    condition: sel
+---
+id: sig-lsass-access
+title: process reads lsass
+logsource: {category: process_access}
+detection:
+    sel:
+        TargetObject: lsass
+    condition: sel
+---
+id: sig-auth-bruteforce
+title: failed authentication
+logsource: {category: authentication}
+detection:
+    sel:
+        EventID: '4625'
+    condition: sel
+---
+id: sig-dead-proxy
+title: PLANTED dead rule (proxy logsource)
+logsource: {category: proxy}
+detection:
+    sel:
+        DestinationHostname|endswith: .evil.com
+    condition: sel

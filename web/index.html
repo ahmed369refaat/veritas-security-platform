@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VERITAS // Security Verification Platform</title>
+<style>
+  :root {
+    --bg: #05070f; --panel: rgba(255,255,255,.032); --panel2: rgba(255,255,255,.05);
+    --line: rgba(148,163,184,.16); --line2: rgba(148,163,184,.3);
+    --text: #e6edf7; --muted: #8b98ad; --dim: #5b667a;
+    --cyan: #22d3ee; --violet: #818cf8; --green: #34d399; --red: #f87171; --amber: #fbbf24;
+    --grad: linear-gradient(100deg, var(--cyan), var(--violet));
+    --ease: cubic-bezier(.22,1,.36,1);
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg); color: var(--text); font-family: var(--sans);
+    min-height: 100vh; overflow-x: hidden;
+  }
+  ::selection { background: rgba(34,211,238,.28); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: rgba(148,163,184,.22); border-radius: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* ---- atmosphere ---- */
+  .nebula { position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background:
+      radial-gradient(55% 42% at 18% -5%, rgba(99,102,241,.16), transparent 70%),
+      radial-gradient(45% 38% at 88% 12%, rgba(34,211,238,.10), transparent 70%),
+      radial-gradient(50% 45% at 50% 108%, rgba(129,140,248,.10), transparent 70%);
+  }
+  .stars { position: fixed; inset: -60px; z-index: -1; pointer-events: none; opacity: .5;
+    background-image:
+      radial-gradient(1px 1px at 22% 31%, rgba(255,255,255,.65) 50%, transparent 51%),
+      radial-gradient(1px 1px at 68% 14%, rgba(255,255,255,.4) 50%, transparent 51%),
+      radial-gradient(1.4px 1.4px at 84% 62%, rgba(255,255,255,.5) 50%, transparent 51%),
+      radial-gradient(1px 1px at 41% 77%, rgba(255,255,255,.35) 50%, transparent 51%),
+      radial-gradient(1.2px 1.2px at 9% 58%, rgba(255,255,255,.45) 50%, transparent 51%),
+      radial-gradient(1px 1px at 55% 45%, rgba(255,255,255,.3) 50%, transparent 51%);
+    animation: drift 140s linear infinite alternate;
+  }
+  @keyframes drift { to { transform: translate3d(-40px, 26px, 0); } }
+
+  [hidden] { display: none !important; }
+  i, .sep { color: var(--cyan); font-style: normal; opacity: .8; }
+
+  /* ---- boot ---- */
+  #boot { position: fixed; inset: 0; z-index: 100; background: #04060d;
+    display: flex; align-items: center; justify-content: center;
+    transition: opacity .7s var(--ease); }
+  #boot.done { opacity: 0; pointer-events: none; }
+  .boot-core { width: min(560px, 86vw); font-family: var(--mono); }
+  .boot-brand { font-size: clamp(.8rem, 2.6vw, 1rem); letter-spacing: .3em; margin-bottom: 1.6rem;
+    color: var(--text); animation: fadeIn .8s var(--ease); }
+  .boot-brand b { color: var(--cyan); font-weight: 400; }
+  .boot-log { min-height: 9.2em; font-size: clamp(.68rem, 2vw, .8rem); color: var(--muted); line-height: 1.85; }
+  .boot-line { animation: fadeIn .45s var(--ease); }
+  .boot-line b { color: var(--green); font-weight: 400; }
+  .boot-bar { height: 2px; background: rgba(148,163,184,.15); margin-top: 1.4rem; border-radius: 2px; overflow: hidden; }
+  .boot-fill { height: 100%; width: 0%; background: var(--grad); transition: width .4s var(--ease); }
+  .boot-pct { margin-top: .6rem; font-size: .7rem; color: var(--cyan); }
+  .boot-skip { position: fixed; bottom: 1.4rem; left: 50%; transform: translateX(-50%);
+    font-size: .68rem; letter-spacing: .25em; color: var(--dim); font-family: var(--mono); }
+  .boot-welcome { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 1rem; background: #04060d; text-align: center; z-index: 101; }
+  .boot-welcome.on { display: flex; animation: fadeIn .5s var(--ease); }
+  .boot-welcome h2 { font-size: clamp(1.6rem, 6vw, 3.2rem); letter-spacing: .18em; font-weight: 800; }
+  .boot-welcome span { font-family: var(--mono); font-size: .78rem; letter-spacing: .4em;
+    color: var(--cyan); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* ---- HUD bar ---- */
+  .hud { position: sticky; top: 0; z-index: 50; display: flex; justify-content: space-between; gap: 1rem;
+    padding: .65rem clamp(.9rem, 3vw, 2rem); font-family: var(--mono); font-size: .68rem;
+    letter-spacing: .18em; color: var(--muted);
+    background: rgba(5,7,15,.72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line); }
+  .hud .brand { color: var(--text); font-weight: 600; white-space: nowrap; }
+  .hud .tel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 640px) { .hud .tel .t-par { display: none; } }
+
+  main { max-width: 1200px; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 2.5rem); }
+
+  /* ---- hero ---- */
+  .hero { text-align: center; padding: clamp(3.5rem, 10vw, 7.5rem) 0 clamp(2.5rem, 6vw, 4rem); }
+  .eyebrow { font-family: var(--mono); font-size: clamp(.62rem, 1.9vw, .74rem); letter-spacing: .34em;
+    color: var(--cyan); margin-bottom: 1.6rem; animation: fadeIn .9s var(--ease) .1s backwards; }
+  h1 { font-size: clamp(2rem, 7.4vw, 4.6rem); line-height: 1.04; font-weight: 800;
+    letter-spacing: -.015em; text-transform: uppercase; animation: fadeIn .9s var(--ease) .25s backwards; }
+  h1 em { font-style: normal; background: var(--grad); -webkit-background-clip: text; background-clip: text;
+    color: transparent; -webkit-text-fill-color: transparent; }
+  .tagline { color: var(--muted); font-size: clamp(.95rem, 2.6vw, 1.2rem); max-width: 34em;
+    margin: 1.6rem auto 0; line-height: 1.75; animation: fadeIn .9s var(--ease) .4s backwards; }
+  .cta-row { display: flex; gap: .9rem; justify-content: center; flex-wrap: wrap; margin-top: 2.6rem;
+    animation: fadeIn .9s var(--ease) .55s backwards; }
+
+  /* ---- buttons ---- */
+  button, .btn { font-family: var(--sans); cursor: pointer; border: none; border-radius: 999px;
+    font-weight: 700; letter-spacing: .06em; font-size: clamp(.8rem, 2vw, .92rem);
+    padding: .95rem 2.1em; color: #04121a; background: var(--grad);
+    transition: transform .35s var(--ease), box-shadow .35s var(--ease), filter .35s var(--ease), color .35s var(--ease), border-color .35s var(--ease);
+    position: relative; overflow: hidden; text-decoration: none; display: inline-block; }
+  button::after, .btn::after { content: ""; position: absolute; inset: 0;
+    background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.35) 50%, transparent 70%);
+    transform: translateX(-110%); transition: transform .7s var(--ease); }
+  button:hover::after, .btn:hover::after { transform: translateX(110%); }
+  button:hover, .btn:hover { transform: translateY(-2px); box-shadow: 0 14px 34px -12px rgba(34,211,238,.45); }
+  button:active, .btn:active { transform: translateY(0); }
+  button.alt, .btn.alt { background: rgba(34,211,238,.1); color: var(--cyan); border: 1px solid rgba(34,211,238,.35); }
+  button.alt:hover, .btn.alt:hover { box-shadow: 0 14px 34px -14px rgba(34,211,238,.4); }
+  button.ghost, .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line2); }
+  button.ghost:hover, .btn.ghost:hover { border-color: var(--cyan); color: var(--cyan); box-shadow: none; }
+
+  /* ---- stats band ---- */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; overflow: hidden;
+    border: 1px solid var(--line); border-radius: 18px; background: var(--line);
+    margin: clamp(2rem, 5vw, 3rem) 0; }
+  .stat { background: var(--panel); backdrop-filter: blur(8px); text-align: center;
+    padding: clamp(1.2rem, 3vw, 2rem) .5rem; transition: background .4s var(--ease); }
+  .stat:hover { background: var(--panel2); }
+  .stat-n { font-size: clamp(1.7rem, 5vw, 3rem); font-weight: 800; letter-spacing: -.02em;
+    background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent;
+    -webkit-text-fill-color: transparent; font-variant-numeric: tabular-nums; }
+  .stat-l { font-family: var(--mono); font-size: clamp(.58rem, 1.6vw, .7rem); letter-spacing: .22em;
+    color: var(--muted); margin-top: .5rem; }
+  @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+
+  /* ---- sections ---- */
+  .sec { padding: clamp(2.6rem, 7vw, 5rem) 0; }
+  .sec-head { display: flex; align-items: baseline; gap: 1.1rem; margin-bottom: 1.6rem; }
+  .sec-no { font-family: var(--mono); font-size: .78rem; color: var(--cyan); letter-spacing: .3em; }
+  .sec-head h2 { font-size: clamp(1.3rem, 4vw, 2rem); font-weight: 800; letter-spacing: .04em; }
+  .sec-head::after { content: ""; flex: 1; height: 1px; background: var(--line); align-self: center; }
+  .lead { font-size: clamp(1.05rem, 3vw, 1.35rem); line-height: 1.7; font-weight: 600; max-width: 46em; }
+  .sec p.body { color: var(--muted); line-height: 1.85; margin-top: 1.1rem; max-width: 46em;
+    font-size: clamp(.9rem, 2.4vw, 1.02rem); }
+  .sec p.body code { font-family: var(--mono); color: var(--cyan); font-size: .9em; }
+
+  /* ---- operations tiles ---- */
+  .ops-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+  @media (max-width: 900px) { .ops-grid { grid-template-columns: 1fr; } }
+  .op { position: relative; border: 1px solid var(--line); border-radius: 20px; padding: 1.6rem 1.5rem 1.4rem;
+    background: var(--panel); backdrop-filter: blur(8px); cursor: pointer; overflow: hidden;
+    transition: transform .45s var(--ease), border-color .45s var(--ease), box-shadow .45s var(--ease); }
+  .op:hover { transform: translateY(-6px); border-color: rgba(34,211,238,.45);
+    box-shadow: 0 24px 50px -24px rgba(34,211,238,.35); }
+  .op-no { position: absolute; top: .7rem; right: 1rem; font-family: var(--mono); font-size: 2.6rem;
+    font-weight: 800; color: rgba(148,163,184,.13); transition: color .45s var(--ease); }
+  .op:hover .op-no { color: rgba(34,211,238,.2); }
+  .op h3 { font-size: 1.05rem; letter-spacing: .22em; font-weight: 800; color: var(--cyan); margin-bottom: .9rem; }
+  .op-q { font-weight: 600; line-height: 1.55; font-size: .98rem; margin-bottom: .7rem; }
+  .op-d { color: var(--muted); font-size: .84rem; line-height: 1.7; margin-bottom: 1.2rem; }
+  .op-run { font-family: var(--mono); font-size: .7rem; letter-spacing: .24em; color: var(--violet);
+    transition: letter-spacing .45s var(--ease), color .45s var(--ease); }
+  .op:hover .op-run { letter-spacing: .34em; color: var(--cyan); }
+
+  /* ---- console ---- */
+  .console-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 900px) { .console-grid { grid-template-columns: 1fr; } }
+  .panel { border: 1px solid var(--line); border-radius: 20px; padding: 1.1rem;
+    background: var(--panel); backdrop-filter: blur(8px); }
+  .panel h2 { font-family: var(--mono); font-size: .74rem; letter-spacing: .26em; color: var(--text);
+    margin-bottom: .75rem; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; font-weight: 600; }
+  .panel h2 .badge { font-size: .62rem; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 999px; padding: .18rem .7rem; letter-spacing: .14em; font-weight: 400; }
+  textarea { width: 100%; background: rgba(4,6,13,.75); color: var(--text); border: 1px solid var(--line);
+    border-radius: 14px; padding: .85rem; font-family: var(--mono); font-size: .76rem; line-height: 1.65;
+    text-align: left; resize: vertical; min-height: 185px; transition: border-color .35s var(--ease), box-shadow .35s var(--ease); }
+  textarea:focus { outline: none; border-color: rgba(34,211,238,.55);
+    box-shadow: 0 0 0 3px rgba(34,211,238,.12); }
+  .hint { color: var(--dim); font-size: .72rem; line-height: 1.75; margin-top: .7rem; font-family: var(--mono); }
+  .btns { display: flex; gap: .7rem; flex-wrap: wrap; margin-top: 1.1rem; }
+  .btns button { padding: .8rem 1.7em; font-size: .8rem; }
+
+  /* ---- readout ---- */
+  #readout { padding: clamp(1.5rem, 4vw, 2.5rem) 0 clamp(2.6rem, 7vw, 4.5rem); }
+  .verdict { border-radius: 18px; padding: 1.15rem 1.4rem; font-size: clamp(.92rem, 2.6vw, 1.05rem);
+    border: 1px solid; line-height: 1.65; animation: rise .55s var(--ease); }
+  .verdict small { display: block; color: var(--muted); font-size: .78rem; margin-top: .35rem; }
+  .verdict.ok { background: rgba(52,211,153,.07); border-color: rgba(52,211,153,.4); color: var(--green); }
+  .verdict.bad { background: rgba(248,113,113,.07); border-color: rgba(248,113,113,.4); color: var(--red); }
+  .verdict.info { background: rgba(129,140,248,.07); border-color: rgba(129,140,248,.4); color: var(--violet); }
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: 1rem; margin-top: 1rem; }
+  .card { border: 1px solid var(--line); border-radius: 18px; padding: 1.1rem; background: var(--panel);
+    backdrop-filter: blur(8px); animation: rise .55s var(--ease) backwards; }
+  .card h3 { font-family: var(--mono); font-size: .7rem; letter-spacing: .26em; color: var(--cyan);
+    margin-bottom: .7rem; font-weight: 600; }
+  .kv { display: flex; justify-content: space-between; gap: .6rem; padding: .3rem 0;
+    border-bottom: 1px dashed var(--line); font-size: .8rem; }
+  .kv:last-child { border-bottom: none; }
+  .kv .k { color: var(--muted); font-family: var(--mono); font-size: .74rem; }
+  .kv .v { font-family: var(--mono); }
+  .pill { display: inline-block; border-radius: 999px; padding: .08rem .65rem; font-size: .72rem;
+    margin: .12rem; font-family: var(--mono); }
+  .pill.hit { background: rgba(248,113,113,.13); color: var(--red); border: 1px solid rgba(248,113,113,.4); }
+  .pill.silent { background: rgba(52,211,153,.12); color: var(--green); border: 1px solid rgba(52,211,153,.4); }
+  .pill.gap { background: rgba(251,191,36,.12); color: var(--amber); border: 1px solid rgba(251,191,36,.4); }
+  ul.clean { list-style: none; font-size: .82rem; line-height: 1.95; }
+  ul.clean .m { color: var(--muted); font-size: .78rem; }
+  .path { font-family: var(--mono); text-align: left; display: block; background: rgba(4,6,13,.75);
+    border: 1px solid var(--line); border-radius: 10px; padding: .45rem .6rem; margin: .3rem 0; font-size: .72rem; }
+  #graphPanel, #alertsPanel { margin-top: 1rem; animation: rise .55s var(--ease); }
+  svg { max-width: 100%; height: auto; display: block; }
+  .legend { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .7rem; color: var(--muted);
+    margin-top: .6rem; font-family: var(--mono); letter-spacing: .08em; }
+  .legend span::before { content: "●"; margin-right: .3rem; }
+  .legend .e1::before { color: var(--violet); } .legend .e2::before { color: var(--red); }
+  .legend .e3::before { color: var(--amber); } .legend .e4::before { color: var(--green); }
+  .legend .n1::before { color: var(--red); } .legend .n2::before { color: var(--amber); }
+  .legend .n3::before { color: var(--cyan); } .legend .n4::before { color: #94a3b8; }
+  .alert-list { max-height: 320px; overflow-y: auto; }
+  .alert-item { border: 1px solid var(--line); border-radius: 14px; padding: .6rem .8rem;
+    margin-bottom: .55rem; cursor: pointer; transition: border-color .35s var(--ease), transform .35s var(--ease); }
+  .alert-item:hover, .alert-item.sel { border-color: rgba(34,211,238,.55); transform: translateX(4px); }
+  .alert-item .t { font-size: .84rem; font-weight: 700; color: var(--cyan); font-family: var(--mono); }
+  .alert-item .d { color: var(--muted); font-size: .72rem; margin-top: .2rem; font-family: var(--mono); }
+
+  /* ---- footer ---- */
+  footer { border-top: 1px solid var(--line); margin-top: 1rem;
+    padding: clamp(2rem, 5vw, 3rem) clamp(1rem, 4vw, 2.5rem); }
+  .foot-grid { max-width: 1200px; margin: 0 auto; display: grid;
+    grid-template-columns: repeat(3, 1fr); gap: 1.6rem; }
+  @media (max-width: 800px) { .foot-grid { grid-template-columns: 1fr; } }
+  .foot-grid h4 { font-family: var(--mono); font-size: .68rem; letter-spacing: .28em; color: var(--cyan);
+    margin-bottom: .8rem; font-weight: 600; }
+  .foot-grid p { color: var(--muted); font-size: .82rem; line-height: 1.85; }
+  .foot-grid p.mono { font-family: var(--mono); font-size: .74rem; }
+  .foot-tel { max-width: 1200px; margin: 2rem auto 0; text-align: center; font-family: var(--mono);
+    font-size: .66rem; letter-spacing: .22em; color: var(--dim); }
+
+  /* ---- reveal on scroll ---- */
+  .reveal { opacity: 0; transform: translateY(26px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="boot">
+  <div class="boot-core">
+    <div class="boot-brand">VERITAS <b>//</b> SECURITY VERIFICATION PLATFORM</div>
+    <div class="boot-log" id="bootLog"></div>
+    <div class="boot-bar"><div class="boot-fill" id="bootFill"></div></div>
+    <div class="boot-pct" id="bootPct">0%</div>
+  </div>
+  <div class="boot-welcome" id="bootWelcome"><h2>WELCOME ABOARD</h2><span>ENGAGING DRIVE</span></div>
+  <div class="boot-skip">SKIP INTRO — ESC</div>
+</div>
+
+<div class="nebula"></div>
+<div class="stars"></div>
+
+<header class="hud">
+  <div class="brand">VERITAS <i>//</i> MISSION CONTROL</div>
+  <div class="tel">ENGINE v1.10 <i>//</i> <span class="t-par">46/46 PARITY <i>//</i></span> <span id="mtimer">T+00:00:00</span></div>
+</header>
+
+<main>
+  <section class="hero">
+    <p class="eyebrow">// ORBITAL SECURITY PLATFORM — BAY 07 // DETECTION CONTROL</p>
+    <h1>BREACHES. PROVEN.<br><em>CONTAINED. INSTANTLY.</em></h1>
+    <p class="tagline">Turning hyper-complex attack telemetry into mathematically proven verdicts — with a solver, not a guesser.</p>
+    <div class="cta-row">
+      <button class="btn" onclick="engage()">COMMAND YOUR DETECTION CHAOS NOW</button>
+      <a class="btn ghost" href="#problem">READ THE MISSION BRIEF</a>
+    </div>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><div class="stat-n" data-target="10">0</div><div class="stat-l">PHASES DELIVERED</div></div>
+    <div class="stat"><div class="stat-n" data-target="115">0</div><div class="stat-l">TESTS GREEN</div></div>
+    <div class="stat"><div class="stat-n" data-target="8">0</div><div class="stat-l">ATTACK PATTERNS</div></div>
+    <div class="stat"><div class="stat-n" data-target="46">0</div><div class="stat-l">JS PARITY CHECKS</div></div>
+  </section>
+
+  <section class="sec reveal" id="problem">
+    <div class="sec-head"><span class="sec-no">01</span><h2>THE PROBLEM</h2></div>
+    <p class="lead">Your SIEM fired three alerts last night. One of them is a live breach walking toward your database — and the dashboard cannot tell you which.</p>
+    <p class="body">Veritas does not guess. It replays the telemetry, rebuilds the attack graph from your alerts alone, and hands the question to an SMT solver: <code>does containment hold, or is the path open?</code> The answer comes back proven — with the exact path, port by port. Finding IDs are deterministic, so the same input always yields the same verdict.</p>
+  </section>
+
+  <section class="sec reveal">
+    <div class="sec-head"><span class="sec-no">02</span><h2>THREE OPERATIONS</h2></div>
+    <div class="ops-grid">
+      <article class="op" onclick="opRun('scan')">
+        <div class="op-no">01</div>
+        <h3>SCAN</h3>
+        <p class="op-q">"Which of my rules would actually fire tonight?"</p>
+        <p class="op-d">Every Sigma rule evaluated against every event. Fired vs. silent — with exact hit counts, live.</p>
+        <span class="op-run">RUN SCAN →</span>
+      </article>
+      <article class="op" onclick="opRun('audit')">
+        <div class="op-no">02</div>
+        <h3>AUDIT</h3>
+        <p class="op-q">"Which rules are dead weight I'm paying for?"</p>
+        <p class="op-d">Finds rules that can never fire, and attack patterns in the knowledge base that no rule is watching.</p>
+        <span class="op-run">RUN AUDIT →</span>
+      </article>
+      <article class="op" onclick="opRun('trace')">
+        <div class="op-no">03</div>
+        <h3>TRACE</h3>
+        <p class="op-q">"If they got in, how far could they reach?"</p>
+        <p class="op-d">Rebuilds the attack graph from detection evidence alone — then proves containment: holds, or broken.</p>
+        <span class="op-run">RUN TRACE →</span>
+      </article>
+    </div>
+  </section>
+
+  <section class="sec reveal" id="console">
+    <div class="sec-head"><span class="sec-no">03</span><h2>MISSION CONSOLE</h2></div>
+    <div class="console-grid">
+      <div class="panel">
+        <h2>RULES MANIFEST <span class="badge">// SIGMA</span></h2>
+        <textarea id="rules" spellcheck="false"></textarea>
+      </div>
+      <div class="panel">
+        <h2>TELEMETRY FEED <span class="badge">// JSONL</span></h2>
+        <textarea id="events" spellcheck="false"></textarea>
+        <p class="hint">FIELDS: EventID, Image, ParentImage, CommandLine, User, ComputerName/Host, DestinationIp, DestinationPort, TargetObject, SourceIp. TYPES INFERRED: ProcessCreate / AuthLogon / NetworkConnect / LsassAccess / FileCreate.</p>
+      </div>
+    </div>
+    <div class="btns">
+      <button onclick="runScan()">SCAN</button>
+      <button class="alt" onclick="runAudit()">AUDIT</button>
+      <button class="alt" onclick="runTrace()">TRACE</button>
+      <button class="ghost" onclick="resetAll()">↺ RESTORE SCENE</button>
+    </div>
+  </section>
+
+  <section id="readout">
+    <div id="verdict" class="verdict" hidden></div>
+    <div class="cards" id="cards"></div>
+    <div class="panel" id="graphPanel" hidden>
+      <h2>UNION ATTACK GRAPH <span class="badge">// FROM DETECTION EVIDENCE ONLY</span></h2>
+      <div id="graph"></div>
+      <div class="legend">
+        <span class="n1">entry point</span><span class="n2">critical asset</span>
+        <span class="n3">process / service</span><span class="n4">host</span>
+        <span class="e1">proc_spawn</span><span class="e2">lateral</span>
+        <span class="e3">cred_use</span><span class="e4">data_access</span>
+      </div>
+    </div>
+    <div class="panel" id="alertsPanel" hidden>
+      <h2>ALERTS &amp; THEIR GRAPHS <span class="badge">// CLICK AN ALERT TO VIEW ITS GRAPH</span></h2>
+      <div id="alertList" class="alert-list"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="foot-grid">
+    <div>
+      <h4>MISSION</h4>
+      <p>Veritas verifies security the way engineering should: every verdict is proven by an SMT solver (z3) or a deterministic algorithm — never sampled, never guessed. The browser engine is a faithful port of the Python platform, checked by 46 parity tests against its actual outputs.</p>
+    </div>
+    <div>
+      <h4>VERIFY</h4>
+      <p class="mono">python3 -m pytest tests/ -q → 115 passed<br>node web/test_engine.js → 46/46<br>cli: scan / audit / trace</p>
+    </div>
+    <div>
+      <h4>STACK</h4>
+      <p>Ten phases, end to end: parse → verify → compile → plan → fix → contain → decide → closed loop → causal replay → detect. The full SMT core ships in the Python build; the playground runs the ported engine entirely in your browser.</p>
+    </div>
+  </div>
+  <div class="foot-tel">VERITAS v1.10 <i>//</i> DETERMINISTIC FINDING IDS (CRC32) <i>//</i> SAME INPUT → SAME VERDICT</div>
+</footer>
+
+<script src="veritas_engine.js"></script>
+<script>
+const DEFAULT_RULES = `# Detection rules — Sigma format. Edit freely, then press Scan
+id: sig-web-shell
+title: web server spawns shell
+logsource: {category: process_creation}
+detection:
+    sel:
+        Image|re: '/bin/(sh|bash)'
+    filter_benign:
+        User: nginx-monitor
+    condition: sel and not filter_benign
+---
+id: sig-netcat-pivot
+title: shell invokes a network pivoting tool
+logsource: {category: process_creation}
+detection:
+    sel:
+        Image: nc
+    condition: sel
+---
+id: sig-dmz-db-lateral
+title: DMZ host connects to a database port
+logsource: {category: network_connection}
+detection:
+    sel:
+        DestinationPort: 3306
+    condition: sel
+---
+id: sig-lsass-access
+title: process reads lsass memory
+logsource: {category: process_access}
+detection:
+    sel:
+        TargetObject: lsass
+    condition: sel
+---
+id: sig-auth-bruteforce
+title: authentication failure (possible brute force)
+logsource: {category: authentication}
+detection:
+    sel:
+        EventID: '4625'
+    condition: sel
+---
+id: sig-dead-proxy
+title: intentionally dead rule — proxy source not supported
+logsource: {category: proxy}
+detection:
+    sel:
+        DestinationHostname|endswith: .evil.com
+    condition: sel`;
+
+const T0 = 1700000000;
+const DEFAULT_EVENTS = `# The breach incident (4 events) + a benign baseline sample (php-fpm connect, sampled over 30 days)
+{"EventID": "1", "Image": "/bin/sh", "ParentImage": "/usr/sbin/php-fpm", "User": "nginx", "ComputerName": "web-01", "TimeCreated": ${T0}}
+{"EventID": "1", "Image": "nc", "ParentImage": "/bin/sh", "User": "nginx", "ComputerName": "web-01", "TimeCreated": ${T0 + 5}}
+{"EventID": "3", "Image": "nc", "ComputerName": "web-01", "DestinationIp": "10.0.20.7", "DestinationPort": 3306, "TimeCreated": ${T0 + 10}}
+{"TargetObject": "lsass.exe", "Image": "nc", "ComputerName": "web-01", "TimeCreated": ${T0 + 20}}
+{"EventID": "3", "Image": "php-fpm", "ComputerName": "web-01", "DestinationIp": "10.0.20.7", "DestinationPort": 3306, "TimeCreated": 36060}
+{"EventID": "3", "Image": "php-fpm", "ComputerName": "web-01", "DestinationIp": "10.0.20.7", "DestinationPort": 3306, "TimeCreated": 122460}
+{"EventID": "3", "Image": "php-fpm", "ComputerName": "web-01", "DestinationIp": "10.0.20.7", "DestinationPort": 3306, "TimeCreated": 208860}`;
+
+const $ = id => document.getElementById(id);
+const verdictEl = $("verdict"), cardsEl = $("cards");
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ============ boot sequence ============ */
+const BOOT_LINES = [
+  "INITIALIZING CAUSAL ENGINE",
+  "LINKING Z3 VERIFICATION CORE",
+  "LOADING ATTACK KNOWLEDGE BASE // 8 PATTERNS",
+  "TELEMETRY PARSERS ONLINE",
+  "CONTAINMENT INVARIANTS ARMED",
+  "ALL SYSTEMS NOMINAL",
+];
+function runBoot() {
+  const boot = $("boot"), log = $("bootLog"), fill = $("bootFill"), pct = $("bootPct");
+  let done = false;
+  const finish = () => {
+    if (done) return; done = true;
+    const w = $("bootWelcome"); w.classList.add("on");
+    setTimeout(() => { boot.classList.add("done"); setTimeout(() => boot.remove(), 800); }, reduceMotion ? 0 : 950);
+  };
+  addEventListener("keydown", e => { if (e.key === "Escape") finish(); }, { once: false });
+  if (reduceMotion) return finish();
+  BOOT_LINES.forEach((line, i) => {
+    setTimeout(() => {
+      if (done) return;
+      const div = document.createElement("div");
+      div.className = "boot-line";
+      div.innerHTML = "> " + line + (i === BOOT_LINES.length - 1 ? " <b>[OK]</b>" : "");
+      log.appendChild(div);
+      const p = Math.round((i + 1) / BOOT_LINES.length * 100);
+      fill.style.width = p + "%"; pct.textContent = p + "%";
+      if (i === BOOT_LINES.length - 1) setTimeout(finish, 500);
+    }, 380 * i + 350);
+  });
+}
+runBoot();
+
+/* ============ mission timer ============ */
+const t0 = Date.now();
+setInterval(() => {
+  const s = Math.floor((Date.now() - t0) / 1000);
+  const hh = String(Math.floor(s / 3600)).padStart(2, "0");
+  const mm = String(Math.floor(s % 3600 / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  $("mtimer").textContent = `T+${hh}:${mm}:${ss}`;
+}, 1000);
+
+/* ============ reveal + counters ============ */
+const io = new IntersectionObserver(es => es.forEach(en => {
+  if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); }
+}), { threshold: .15 });
+document.querySelectorAll(".reveal").forEach(el => io.observe(el));
+
+const cio = new IntersectionObserver(es => es.forEach(en => {
+  if (!en.isIntersecting) return;
+  cio.unobserve(en.target);
+  const el = en.target, target = +el.dataset.target;
+  if (reduceMotion) { el.textContent = target; return; }
+  const start = performance.now(), dur = 1300;
+  const tick = now => {
+    const p = Math.min((now - start) / dur, 1);
+    el.textContent = Math.round(target * (1 - Math.pow(1 - p, 4)));
+    if (p < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}), { threshold: .5 });
+document.querySelectorAll(".stat-n").forEach(el => cio.observe(el));
+
+/* ============ engine wiring ============ */
+function resetAll() {
+  $("rules").value = DEFAULT_RULES;
+  $("events").value = DEFAULT_EVENTS;
+  showVerdict("info", "SCENE RESTORED — the web-01 breach incident with 6 rules (one intentionally dead). Run the three operations above.");
+  cardsEl.innerHTML = ""; hidePanels();
+}
+
+function engage() { $("console").scrollIntoView({ behavior: "smooth" }); }
+function opRun(kind) {
+  engage();
+  setTimeout(() => ({ scan: runScan, audit: runAudit, trace: runTrace })[kind](), reduceMotion ? 0 : 450);
+}
+
+function hidePanels() { $("graphPanel").hidden = true; $("alertsPanel").hidden = true; }
+
+function loadInputs() {
+  const rules = Veritas.parseSigmaDocs($("rules").value);
+  const events = $("events").value.split("\n").filter(l => l.trim() && !l.trim().startsWith("#"))
+    .map(l => { try { return JSON.parse(l); } catch (e) { throw new Error("invalid events line: " + l.slice(0, 60)); } })
+    .map(Veritas.toEvent);
+  return { rules, events };
+}
+
+function showVerdict(cls, html) {
+  verdictEl.hidden = false;
+  verdictEl.className = "verdict " + cls;
+  verdictEl.innerHTML = html;
+  void verdictEl.offsetWidth; // restart the rise animation
+}
+function showErr(e) { showVerdict("bad", "INPUT ERROR: " + e.message + '<small>Fix the text and try again — check the YAML/JSON syntax</small>'); }
+
+function runScan() {
+  let inp; try { inp = loadInputs(); } catch (e) { return showErr(e); }
+  const scan = Veritas.scan(inp.rules, inp.events);
+  const fired = Object.entries(scan).filter(([, v]) => v.length);
+  const silent = Object.entries(scan).filter(([, v]) => !v.length);
+  hidePanels();
+  cardsEl.innerHTML = cardRules(fired, silent) + cardEvents(inp.events);
+  if (!fired.length) {
+    showVerdict("ok", "✅ NO ALERTS — none of your rules fired (" + inp.rules.length + " rules × " + inp.events.length + " events)");
+  } else {
+    showVerdict("bad", "🚨 " + fired.length + " RULE(S) FIRED across " + inp.events.length + " events" +
+      '<small>Each rule shows its hit count — run TRACE to see the attack graph reconstructed from this evidence</small>');
+  }
+  scrollReadout();
+}
+
+function runAudit() {
+  let inp; try { inp = loadInputs(); } catch (e) { return showErr(e); }
+  const dead = Veritas.checkReachability(inp.rules);
+  const gaps = Veritas.checkKBCoverage(inp.rules);
+  hidePanels();
+  cardsEl.innerHTML = cardDead(dead) + cardGaps(gaps) + cardRules([], Object.entries(Veritas.scan(inp.rules, inp.events)).filter(([, v]) => !v.length));
+  if (!dead.length && !gaps.length) {
+    showVerdict("ok", "✅ AUDIT CLEAN — no dead rules, and every knowledge-base pattern is covered by a sufficient log source");
+  } else {
+    showVerdict("bad", "⚠️ AUDIT FOUND " + dead.length + " DEAD RULE(S) and " + gaps.length + " COVERAGE GAP(S)" +
+      '<small>Dead rule = can never fire (unsupported logsource category); gap = an attack pattern we promised to detect has no rule watching it</small>');
+  }
+  scrollReadout();
+}
+
+function runTrace() {
+  let inp; try { inp = loadInputs(); } catch (e) { return showErr(e); }
+  const all = Veritas.trace(inp.rules, inp.events);
+  const alerts = all.filter(a => a.events.length);
+  const union = Veritas.unionGraph(all);
+  const br = Veritas.blastRadius(union);
+  hidePanels();
+  cardsEl.innerHTML = cardBlast(br, union);
+  $("graphPanel").hidden = false;
+  drawGraph(union, br);
+  renderAlertList(alerts);
+  if (br.containment_holds) {
+    showVerdict("ok", "🔒 CONTAINMENT HOLDS — no unisolated path exists from the entry points to the critical assets");
+  } else {
+    showVerdict("bad", "💥 CONTAINMENT BROKEN ON DETECTION EVIDENCE ALONE: " + br.reachable_critical.join(", ") + " REACHABLE" +
+      '<small>This is the path the engine reconstructed from your alerts alone — every edge crossed the firewall (the it-tools-allow rule permits 172.16.10.0/24 → port 3306)</small>');
+  }
+  scrollReadout();
+}
+
+function scrollReadout() { $("readout").scrollIntoView({ behavior: "smooth", block: "start" }); }
+
+/* ---------- cards ---------- */
+function cardRules(fired, silent) {
+  return `<div class="card"><h3>FIRED RULES</h3>` +
+    (fired.length ? fired.map(([id, evs]) =>
+      `<div class="kv"><span class="k">${id}</span><span class="v pill hit">${evs.length} hit(s)</span></div>`).join("")
+      : '<p class="hint">none</p>') +
+    `<h3 style="margin-top:.6rem">SILENT RULES</h3>` +
+    (silent.length ? silent.map(([id]) =>
+      `<span class="pill silent">${id}</span>`).join("") : '<p class="hint">none</p>') + `</div>`;
+}
+function cardEvents(events) {
+  const byType = {};
+  events.forEach(e => byType[e.type] = (byType[e.type] || 0) + 1);
+  return `<div class="card"><h3>LOADED EVENTS</h3>
+    <div class="kv"><span class="k">total</span><span class="v">${events.length}</span></div>` +
+    Object.entries(byType).map(([t, n]) =>
+      `<div class="kv"><span class="k">${t}</span><span class="v">${n}</span></div>`).join("") +
+    `<p class="hint">Types inferred automatically — Sysmon field names normalized to the unified model</p></div>`;
+}
+function cardDead(dead) {
+  return `<div class="card"><h3>DEAD RULES</h3>` +
+    (dead.length ? dead.map(d =>
+      `<div class="kv"><span class="k">${d.rule_id}</span></div>
+       <p class="hint">${d.reason}</p>`).join("") : '<p class="hint">✅ none</p>') + `</div>`;
+}
+function cardGaps(gaps) {
+  const names = { "AP-01": "zero-day exploit", "AP-02": "service-account shell", "AP-03": "executable drop",
+    "AP-04": "privilege escalation", "AP-05": "credential theft", "AP-06": "database lateral movement",
+    "AP-07": "SSH lateral movement", "AP-08": "critical-asset access" };
+  return `<div class="card"><h3>KB COVERAGE GAPS</h3>` +
+    (gaps.length ? `<ul class="clean">` + gaps.map(g =>
+      `<li><span class="pill gap">${g.pattern_id}:${g.action}</span> ${names[g.pattern_id] || ""}
+       <span class="m">— needs a rule with a</span> <span class="m">${g.needed_eventtype}</span> <span class="m">source</span></li>`).join("") + `</ul>`
+      : '<p class="hint">✅ all eight patterns covered</p>') + `</div>`;
+}
+function cardBlast(br, g) {
+  return `<div class="card"><h3>CONTAINMENT &amp; BLAST RADIUS</h3>
+    <div class="kv"><span class="k">verdict</span><span class="v" style="color:${br.containment_holds ? 'var(--green)' : 'var(--red)'}">${br.containment_holds ? "HOLDS ✅" : "BROKEN 💥"}</span></div>
+    <div class="kv"><span class="k">reachable critical</span><span class="v">${br.reachable_critical.join(", ") || "—"}</span></div>
+    <div class="kv"><span class="k">nodes / edges</span><span class="v">${g.nodes.length}/${g.edges.length}</span></div>
+    <div class="kv"><span class="k">unisolated paths</span><span class="v">${br.unisolated_paths.length}</span></div>
+  </div>` + (br.unisolated_paths.length ?
+    `<div class="card"><h3>UNISOLATED PATHS</h3>` +
+    br.unisolated_paths.map(p => `<span class="path">${p.join(" → ")}</span>`).join("") + `</div>` : "");
+}
+
+/* ---------- alerts ---------- */
+function renderAlertList(alerts) {
+  $("alertsPanel").hidden = false;
+  $("alertList").innerHTML = alerts.map((a, i) =>
+    `<div class="alert-item" onclick="showAlert(${i})">
+       <div class="t">${a.rule_id} — ${a.events.length} event(s)</div>
+       <div class="d">${a.graph.nodes.map(n => n.node_id).join(" · ")}</div>
+     </div>`).join("");
+  window._alerts = alerts;
+}
+function showAlert(i) {
+  const a = window._alerts[i];
+  document.querySelectorAll(".alert-item").forEach((el, j) => el.classList.toggle("sel", j === i));
+  $("graphPanel").hidden = false;
+  drawGraph(a.graph, Veritas.blastRadius(a.graph));
+  $("graphPanel").scrollIntoView({ behavior: "smooth" });
+}
+
+/* ---------- graph (SVG, layered) ---------- */
+const NODE_STYLE = {
+  entry: { fill: "#2a1218", stroke: "#f87171" }, critical: { fill: "#2a2113", stroke: "#fbbf24" },
+  proc: { fill: "#0e2733", stroke: "#22d3ee" }, host: { fill: "#131c2e", stroke: "#94a3b8" },
+};
+const EDGE_STYLE = {
+  proc_spawn: "#818cf8", lateral: "#f87171", cred_use: "#fbbf24",
+  data_access: "#34d399", exploit: "#f87171",
+};
+
+function drawGraph(g, br) {
+  const inPath = new Set(); br.unisolated_paths.forEach(p => p.forEach(n => inPath.add(n)));
+  const layerOf = n => n.kind === "asset" ? 3 : (n.kind === "host" ? (n.entry_point ? 0 : 1) : 2);
+  const layers = [[], [], [], []];
+  g.nodes.forEach(n => layers[layerOf(n)].push(n));
+  layers.forEach(l => l.sort((a, b) => a.node_id.localeCompare(b.node_id)));
+  const W = Math.max(...layers.map(l => l.length), 1);
+  const cw = 200, ch = 110, margin = 20;
+  const svgW = Math.max(W * (cw + 20) + 2 * margin, 640), svgH = 4 * ch + 2 * margin;
+  const pos = {};
+  layers.forEach((l, li) => {
+    const lw = l.length * (cw + 20);
+    const x0 = (svgW - lw) / 2;
+    l.forEach((n, ni) => {
+      pos[n.node_id] = { x: x0 + ni * (cw + 20) + (cw + 20) / 2, y: margin + (li + 0.5) * ch };
+    });
+  });
+
+  let svg = `<svg viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="attack graph">`;
+  svg += `<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker></defs>`;
+  for (const e of g.edges) {
+    const a = pos[e.src], b = pos[e.dst];
+    if (!a || !b) continue;
+    const hot = inPath.has(e.src) && inPath.has(e.dst);
+    const color = EDGE_STYLE[e.kind] || "#94a3b8";
+    const x1 = a.x, y1 = a.y + 18, x2 = b.x, y2 = b.y - 18;
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    svg += `<path d="M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}" fill="none"
+             stroke="${color}" stroke-width="${hot ? 2.6 : 1.4}" opacity="${hot ? 1 : 0.55}" marker-end="url(#arr)"/>`;
+    if (e.via_port) svg += `<text x="${mx}" y="${my - 4}" fill="${color}" font-size="10" text-anchor="middle" font-family="monospace">${e.via_port}</text>`;
+  }
+  for (const n of g.nodes) {
+    const p = pos[n.node_id];
+    const st = n.entry_point ? NODE_STYLE.entry : (n.critical ? NODE_STYLE.critical : (n.kind === "host" ? NODE_STYLE.host : NODE_STYLE.proc));
+    const hot = inPath.has(n.node_id);
+    svg += `<g transform="translate(${p.x},${p.y})">
+      <rect x="-85" y="-18" width="170" height="36" rx="9" fill="${st.fill}" stroke="${st.stroke}" stroke-width="${hot ? 2.4 : 1.2}"/>
+      <text y="5" text-anchor="middle" font-size="12" fill="#e6edf7" font-family="monospace">${n.node_id.length > 20 ? n.node_id.slice(0, 19) + "…" : n.node_id}</text>
+      ${n.entry_point ? `<text y="-24" text-anchor="middle" font-size="10" fill="#f87171">⬆ entry</text>` : ""}
+      ${n.critical ? `<text y="32" text-anchor="middle" font-size="10" fill="#fbbf24">⚠ critical</text>` : ""}
+    </g>`;
+  }
+  svg += `</svg>`;
+  $("graph").innerHTML = svg;
+}
+
+resetAll();
+</script>
+</body>
+</html>

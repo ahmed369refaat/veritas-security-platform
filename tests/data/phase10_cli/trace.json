@@ -1,0 +1,146 @@
+{
+  "command": "trace",
+  "n_rules": 6,
+  "n_events": 64,
+  "alerts": [
+    {
+      "rule_id": "sig-web-shell",
+      "n_events": 1,
+      "graph": {
+        "nodes": [
+          "nginx@web-01",
+          "sh@web-01",
+          "web-01"
+        ],
+        "edges": [
+          {
+            "kind": "proc_spawn",
+            "src": "web-01",
+            "dst": "sh@web-01",
+            "port": null
+          },
+          {
+            "kind": "proc_spawn",
+            "src": "nginx@web-01",
+            "dst": "sh@web-01",
+            "port": null
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "sig-netcat-pivot",
+      "n_events": 3,
+      "graph": {
+        "nodes": [
+          "backup-vault",
+          "db-01",
+          "nc@web-01",
+          "sh@web-01",
+          "svc-mysql@db-01",
+          "web-01"
+        ],
+        "edges": [
+          {
+            "kind": "proc_spawn",
+            "src": "web-01",
+            "dst": "nc@web-01",
+            "port": null
+          },
+          {
+            "kind": "proc_spawn",
+            "src": "sh@web-01",
+            "dst": "nc@web-01",
+            "port": null
+          },
+          {
+            "kind": "lateral",
+            "src": "nc@web-01",
+            "dst": "db-01",
+            "port": 3306
+          },
+          {
+            "kind": "cred_use",
+            "src": "nc@web-01",
+            "dst": "web-01",
+            "port": null
+          },
+          {
+            "kind": "cred_use",
+            "src": "db-01",
+            "dst": "svc-mysql@db-01",
+            "port": null
+          },
+          {
+            "kind": "data_access",
+            "src": "db-01",
+            "dst": "backup-vault",
+            "port": null
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "sig-dmz-db-lateral",
+      "n_events": 31,
+      "graph": {
+        "nodes": [
+          "backup-vault",
+          "db-01",
+          "nc@web-01",
+          "php-fpm@web-01",
+          "svc-mysql@db-01",
+          "web-01"
+        ],
+        "edges": [
+          {
+            "kind": "lateral",
+            "src": "php-fpm@web-01",
+            "dst": "db-01",
+            "port": 3306
+          },
+          {
+            "kind": "lateral",
+            "src": "nc@web-01",
+            "dst": "db-01",
+            "port": 3306
+          },
+          {
+            "kind": "cred_use",
+            "src": "db-01",
+            "dst": "svc-mysql@db-01",
+            "port": null
+          },
+          {
+            "kind": "data_access",
+            "src": "db-01",
+            "dst": "backup-vault",
+            "port": null
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "sig-lsass-access",
+      "n_events": 1,
+      "graph": {
+        "nodes": [
+          "nc@web-01",
+          "web-01"
+        ],
+        "edges": [
+          {
+            "kind": "cred_use",
+            "src": "nc@web-01",
+            "dst": "web-01",
+            "port": null
+          }
+        ]
+      }
+    }
+  ],
+  "union_graph": {
+    "nodes": 8,
+    "edges": 9
+  }
+}

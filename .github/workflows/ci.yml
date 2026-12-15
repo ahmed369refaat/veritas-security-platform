@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Python test suite (115 tests)
+        run: python3 -m pytest tests/ -q
+
+      - name: Phase demos end-to-end
+        env:
+          VERITAS_OUT: /tmp/veritas_reports
+        run: |
+          mkdir -p $VERITAS_OUT
+          python3 cli_or_api/run_phase2_demo.py
+          python3 cli_or_api/run_phase6_demo.py
+          python3 cli_or_api/run_phase9_demo.py
+          python3 cli_or_api/run_phase10_demo.py
+          python3 cli_or_api/run_phase7_demo.py
+          python3 cli_or_api/run_phase8_demo.py
+
+      - name: CLI smoke test (expect exit 1 = findings, by design)
+        run: |
+          python3 -m cli_or_api.cli audit tests/data/phase10_cli/rules.yml
+          exitcode=$?
+          if [ $exitcode -ne 1 ]; then
+            echo "::error::audit exit code was $exitcode, expected 1 (findings present)"
+            exit 1
+          fi
+
+  js-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: JS engine parity suite (46 checks)
+        run: node web/test_engine.js

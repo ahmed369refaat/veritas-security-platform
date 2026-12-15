@@ -1,0 +1,343 @@
+{
+  "command": "scan",
+  "n_rules": 6,
+  "n_events": 64,
+  "fired": {
+    "sig-web-shell": [
+      {
+        "type": "ProcessCreate",
+        "ts": 1700000000.0,
+        "host": "web-01",
+        "process": "/bin/sh",
+        "user": "nginx",
+        "dst_ip": "",
+        "dst_port": null
+      }
+    ],
+    "sig-netcat-pivot": [
+      {
+        "type": "ProcessCreate",
+        "ts": 1700000005.0,
+        "host": "web-01",
+        "process": "nc",
+        "user": "nginx",
+        "dst_ip": "",
+        "dst_port": null
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1700000010.0,
+        "host": "web-01",
+        "process": "nc",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "LsassAccess",
+        "ts": 1700000020.0,
+        "host": "web-01",
+        "process": "nc",
+        "user": "nginx",
+        "dst_ip": "",
+        "dst_port": null
+      }
+    ],
+    "sig-dmz-db-lateral": [
+      {
+        "type": "NetworkConnect",
+        "ts": 36060.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 122460.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 208860.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 295260.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 381660.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 468060.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 554460.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 640860.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 727260.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 813660.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 900060.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 986460.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1072860.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1159260.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1245660.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1332060.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1418460.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1504860.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1591260.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1677660.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1764060.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1850460.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1936860.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 2023260.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 2109660.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 2196060.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 2282460.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 2368860.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 2455260.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 2541660.0,
+        "host": "web-01",
+        "process": "php-fpm",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      },
+      {
+        "type": "NetworkConnect",
+        "ts": 1700000010.0,
+        "host": "web-01",
+        "process": "nc",
+        "user": "nginx",
+        "dst_ip": "10.0.20.7",
+        "dst_port": 3306
+      }
+    ],
+    "sig-lsass-access": [
+      {
+        "type": "LsassAccess",
+        "ts": 1700000020.0,
+        "host": "web-01",
+        "process": "nc",
+        "user": "nginx",
+        "dst_ip": "",
+        "dst_port": null
+      }
+    ]
+  },
+  "silent": [
+    "sig-auth-bruteforce",
+    "sig-dead-proxy"
+  ]
+}

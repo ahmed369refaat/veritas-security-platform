@@ -1,0 +1,524 @@
+{
+  "title": "Phase 10 — Detection Engine: Sigma consumed, alerts traced",
+  "rules": [
+    {
+      "id": "sig-web-shell",
+      "title": "web server spawns shell",
+      "logsource": {
+        "category": "process_creation"
+      }
+    },
+    {
+      "id": "sig-netcat-pivot",
+      "title": "shell spawns network pivot tool",
+      "logsource": {
+        "category": "process_creation"
+      }
+    },
+    {
+      "id": "sig-dmz-db-lateral",
+      "title": "DMZ host connects to DB port",
+      "logsource": {
+        "category": "network_connection"
+      }
+    },
+    {
+      "id": "sig-lsass-access",
+      "title": "process reads lsass",
+      "logsource": {
+        "category": "process_access"
+      }
+    },
+    {
+      "id": "sig-auth-bruteforce",
+      "title": "failed authentication",
+      "logsource": {
+        "category": "authentication"
+      }
+    },
+    {
+      "id": "sig-dead-proxy",
+      "title": "PLANTED dead rule (proxy logsource)",
+      "logsource": {
+        "category": "proxy"
+      }
+    }
+  ],
+  "evaluation": {
+    "fired": {
+      "sig-dmz-db-lateral": 31,
+      "sig-lsass-access": 1,
+      "sig-netcat-pivot": 3,
+      "sig-web-shell": 1
+    },
+    "silent": [
+      "sig-auth-bruteforce",
+      "sig-dead-proxy"
+    ],
+    "total_events": 64
+  },
+  "audits": {
+    "dead_rules": [
+      {
+        "rule_id": "sig-dead-proxy",
+        "reason": "logsource category 'proxy' matches no ingestable EventType (dead detection — will never fire)"
+      }
+    ],
+    "kb_coverage_gaps": [
+      {
+        "pattern_id": "AP-03",
+        "action": "file_write",
+        "needed_eventtype": "FileCreate"
+      },
+      {
+        "pattern_id": "AP-08",
+        "action": "file_write",
+        "needed_eventtype": "FileCreate"
+      }
+    ]
+  },
+  "alert_provenance": [
+    {
+      "rule_id": "sig-web-shell",
+      "events": [
+        {
+          "type": "ProcessCreate",
+          "ts": 1700000000.0,
+          "host": "web-01",
+          "process": "/bin/sh",
+          "dst_ip": ""
+        }
+      ],
+      "graph": {
+        "nodes": [
+          "nginx@web-01",
+          "sh@web-01",
+          "web-01"
+        ],
+        "edges": [
+          {
+            "kind": "proc_spawn",
+            "src": "web-01",
+            "dst": "sh@web-01",
+            "port": null
+          },
+          {
+            "kind": "proc_spawn",
+            "src": "nginx@web-01",
+            "dst": "sh@web-01",
+            "port": null
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "sig-netcat-pivot",
+      "events": [
+        {
+          "type": "ProcessCreate",
+          "ts": 1700000005.0,
+          "host": "web-01",
+          "process": "nc",
+          "dst_ip": ""
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1700000010.0,
+          "host": "web-01",
+          "process": "nc",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "LsassAccess",
+          "ts": 1700000020.0,
+          "host": "web-01",
+          "process": "nc",
+          "dst_ip": ""
+        }
+      ],
+      "graph": {
+        "nodes": [
+          "backup-vault",
+          "db-01",
+          "nc@web-01",
+          "sh@web-01",
+          "svc-mysql@db-01",
+          "web-01"
+        ],
+        "edges": [
+          {
+            "kind": "proc_spawn",
+            "src": "web-01",
+            "dst": "nc@web-01",
+            "port": null
+          },
+          {
+            "kind": "proc_spawn",
+            "src": "sh@web-01",
+            "dst": "nc@web-01",
+            "port": null
+          },
+          {
+            "kind": "lateral",
+            "src": "nc@web-01",
+            "dst": "db-01",
+            "port": 3306
+          },
+          {
+            "kind": "cred_use",
+            "src": "nc@web-01",
+            "dst": "web-01",
+            "port": null
+          },
+          {
+            "kind": "cred_use",
+            "src": "db-01",
+            "dst": "svc-mysql@db-01",
+            "port": null
+          },
+          {
+            "kind": "data_access",
+            "src": "db-01",
+            "dst": "backup-vault",
+            "port": null
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "sig-dmz-db-lateral",
+      "events": [
+        {
+          "type": "NetworkConnect",
+          "ts": 36060.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 122460.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 208860.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 295260.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 381660.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 468060.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 554460.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 640860.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 727260.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 813660.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 900060.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 986460.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1072860.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1159260.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1245660.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1332060.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1418460.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1504860.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1591260.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1677660.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1764060.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1850460.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1936860.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 2023260.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 2109660.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 2196060.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 2282460.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 2368860.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 2455260.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 2541660.0,
+          "host": "web-01",
+          "process": "php-fpm",
+          "dst_ip": "10.0.20.7"
+        },
+        {
+          "type": "NetworkConnect",
+          "ts": 1700000010.0,
+          "host": "web-01",
+          "process": "nc",
+          "dst_ip": "10.0.20.7"
+        }
+      ],
+      "graph": {
+        "nodes": [
+          "backup-vault",
+          "db-01",
+          "nc@web-01",
+          "php-fpm@web-01",
+          "svc-mysql@db-01",
+          "web-01"
+        ],
+        "edges": [
+          {
+            "kind": "lateral",
+            "src": "php-fpm@web-01",
+            "dst": "db-01",
+            "port": 3306
+          },
+          {
+            "kind": "lateral",
+            "src": "nc@web-01",
+            "dst": "db-01",
+            "port": 3306
+          },
+          {
+            "kind": "cred_use",
+            "src": "db-01",
+            "dst": "svc-mysql@db-01",
+            "port": null
+          },
+          {
+            "kind": "data_access",
+            "src": "db-01",
+            "dst": "backup-vault",
+            "port": null
+          }
+        ]
+      }
+    },
+    {
+      "rule_id": "sig-lsass-access",
+      "events": [
+        {
+          "type": "LsassAccess",
+          "ts": 1700000020.0,
+          "host": "web-01",
+          "process": "nc",
+          "dst_ip": ""
+        }
+      ],
+      "graph": {
+        "nodes": [
+          "nc@web-01",
+          "web-01"
+        ],
+        "edges": [
+          {
+            "kind": "cred_use",
+            "src": "nc@web-01",
+            "dst": "web-01",
+            "port": null
+          }
+        ]
+      }
+    }
+  ],
+  "union_blast_radius": {
+    "nodes": 8,
+    "edges": 9,
+    "containment_holds": false,
+    "reachable_critical": [
+      "backup-vault",
+      "db-01",
+      "svc-mysql@db-01"
+    ],
+    "paths": [
+      [
+        "web-01",
+        "sh@web-01",
+        "nc@web-01",
+        "db-01",
+        "backup-vault"
+      ],
+      [
+        "web-01",
+        "nc@web-01",
+        "db-01",
+        "backup-vault"
+      ],
+      [
+        "web-01",
+        "sh@web-01",
+        "nc@web-01",
+        "db-01"
+      ],
+      [
+        "web-01",
+        "nc@web-01",
+        "db-01"
+      ],
+      [
+        "web-01",
+        "sh@web-01",
+        "nc@web-01",
+        "db-01",
+        "svc-mysql@db-01"
+      ],
+      [
+        "web-01",
+        "nc@web-01",
+        "db-01",
+        "svc-mysql@db-01"
+      ]
+    ],
+    "verdict": "alerts alone reconstruct the breach graph: entry web-01 reaches critical db-01 with zero hand-drawn input — detection and provenance are now one pipeline"
+  },
+  "elapsed_seconds": 0.018
+}

@@ -1,0 +1,22 @@
+{
+  "command": "audit",
+  "n_rules": 6,
+  "dead_rules": [
+    {
+      "rule_id": "sig-dead-proxy",
+      "reason": "logsource category 'proxy' matches no ingestable EventType (dead detection — will never fire)"
+    }
+  ],
+  "kb_coverage_gaps": [
+    {
+      "pattern_id": "AP-03",
+      "action": "file_write",
+      "needed_eventtype": "FileCreate"
+    },
+    {
+      "pattern_id": "AP-08",
+      "action": "file_write",
+      "needed_eventtype": "FileCreate"
+    }
+  ]
+}

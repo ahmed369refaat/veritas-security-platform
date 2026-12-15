@@ -1,33 +1,32 @@
-[![CI](https://github.com/USER/veritas-security-platform/actions/workflows/ci.yml/badge.svg)](../../actions)
-[![Tests](https://img.shields.io/badge/tests-115%20passed-brightgreen)]()
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <img src="docs/assets/veritas_banner.png" alt="Veritas — Security Verification Platform" width="880"/>
+</p>
 
-# Veritas — Security Verification Platform
+<h1 align="center">Veritas — Security Verification Platform</h1>
 
-**Every verdict is proven by an SMT solver (z3) or a deterministic algorithm — never sampled, never guessed.**
+<p align="center">
+  <em>Every verdict is proven by an SMT solver (z3) or a deterministic algorithm — never sampled, never guessed.</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml"><img src="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
+  <a href="https://github.com/ahmed369refaat/veritas-security-platform/commits/main"><img src="https://img.shields.io/github/last-commit/ahmed369refaat/veritas-security-platform" alt="last commit"/></a>
+  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-115%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"/></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue" alt="Python versions"/></a>
+</p>
+
+---
 
 Veritas is a ten-phase security analysis platform that closes the loop:
 **detection (Sigma) → provenance (attack graph) → containment → remediation → re-verification**.
 It starts from FortiOS firewall static analysis and ends with a Sigma detection engine that
 feeds alerts back into causal provenance graphs, with every conclusion machine-checked.
 
-**README available in: [English](README.md) · [العربية](README.ar.md)**
-
----
-
-## ما هذه المنصة؟ (Arabic quick intro)
-
-منصة تحقق أمني من عشر مراحل: من تحليل سياسات جدار الحماية (FortiOS) إلى محرك كشف
-سيجما يربط التنبيهات بمخططات الهجوم السببية. كل حُكم يُثبَت بحلّال SMT (z3) أو
-خوارزمية حتمية — لا تقديرات ولا تخمين. التفاصيل الكاملة في
-[README.ar.md](README.ar.md).
-
----
-
 ## Quick start
 
 ```bash
-git clone https://github.com/USER/veritas-security-platform.git
+git clone https://github.com/ahmed369refaat/veritas-security-platform.git
 cd veritas-security-platform
 pip install -r requirements.txt
 
@@ -42,10 +41,8 @@ xdg-open web/index.html      # or just double-click the file
 python3 -m cli_or_api.cli audit tests/data/phase10_cli/rules.yml
 ```
 
-No network access is required at runtime. The only third-party dependencies are
-`z3-solver` (SMT proofs) and `PyYAML` (Sigma rule parsing).
-
----
+No network access is required at runtime. The third-party dependencies are
+`z3-solver` (SMT proofs), `PyYAML`, `numpy`, `scipy`, `networkx` and `pydantic`.
 
 ## The ten phases
 
@@ -105,7 +102,7 @@ export VERITAS_OUT=./reports
 python3 cli_or_api/run_phase2_demo.py    # firewall verification: 7 findings
 python3 cli_or_api/run_phase6_demo.py    # zero-day containment + invariant breaches
 python3 cli_or_api/run_phase7_demo.py    # decision optimizer (consumes 2+6 reports)
-python3 cli_or_api/run_phase8_demo.py   # closed-loop repair → re-verify → green
+python3 cli_or_api/run_phase8_demo.py    # closed-loop repair → re-verify → green
 python3 cli_or_api/run_phase9_demo.py    # provenance replay + KB completion
 python3 cli_or_api/run_phase10_demo.py   # detection engine demo scene
 ```
@@ -121,19 +118,21 @@ Python outputs.
 ## Project layout
 
 ```
-security_platform/
+.
 ├── ast_models/          # unified causal telemetry AST
-├── attack_kb/          # MITRE-style attack knowledge base
+├── attack_kb/           # MITRE-style attack knowledge base
 ├── cli_or_api/          # CLI + phase demos
 ├── decision_optimizer/  # MILP selector, Pareto planner, min-cut interdiction
 ├── detection_engine/    # Sigma matcher + KB feedback bridge (Phase 10)
-├── parsers/             # FortIOS / Sigma / telemetry parsers
+├── docs/assets/         # banner image
+├── parsers/             # FortiOS / Sigma / telemetry parsers
 ├── provenance_graph/    # causal replay + completion
 ├── remediation/         # fix synthesis with proofs
 ├── solver_engine/       # z3 firewall engine + header space + regex compiler
-├── zeroday_containment/ # blast radius + invariant guard + provenance deviation
 ├── tests/               # 115 pytest cases + fixtures (tests/data/)
-└── web/                 # browser playground + JS engine + parity tests
+├── web/                 # browser playground + JS engine + parity tests
+├── LICENSE              # MIT
+└── requirements.txt     # z3-solver, PyYAML, numpy, scipy, networkx, pydantic
 ```
 
 ## Testing

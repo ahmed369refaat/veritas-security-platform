@@ -407,6 +407,87 @@ class DeepVerifier:
             covered |= mine
         return out
 
+    # ============================================= 5) semantic policy diff
+    def semantic_diff(self, other: FirewallPolicy,
+                      max_cells: int = 2_000_000) -> dict:
+        """EXACT behavioural difference between two policies:
+            Δ = { x : Decision_a(x) ≠ Decision_b(x) }
+        computed on ONE shared cell grid cut at the boundaries of both
+        policies' rules. Decision per cell is the first-match winner of
+        each policy (default action outside all rules), so the diff is
+        exhaustive over the whole header space — no sampling.
+
+        This is the closure proof the remediation loop was missing: after
+        a patch bundle, the diff must be confined to the region the
+        patch intended to change, and each side cites the rule that
+        decides it in each policy.
+        """
+        t0 = time.perf_counter()
+        rules_b = other.active_rules()
+        regs = ([Region.from_rule(r) for r in self.rules]
+                + [Region.from_rule(r) for r in rules_b])
+        grid = _CellGrid(regs, max_cells=max_cells)
+        n_a = len(self.rules)
+
+        def default_sign(pol: FirewallPolicy) -> int:
+            return 1 if pol.default_action == Action.ALLOW else -1
+
+        # first-match decision per cell. Cell indices in `grid` are keyed by
+        # the COMBINED rectangle list: policy A occupies slots [0, n_a),
+        # policy B slots [n_a, end) — hence the slot offset for B.
+        map_a: dict[int, int] = {}
+        covered: set[int] = set()
+        for k in range(n_a):
+            mine = grid.cell_set(k)
+            act = 1 if self.rules[k].action == Action.ALLOW else -1
+            for c in mine - covered:
+                map_a[c] = act
+            covered |= mine
+
+        map_b: dict[int, int] = {}
+        covered = set()
+        for k, r in enumerate(rules_b):
+            mine = grid.cell_set(n_a + k)
+            act = 1 if r.action == Action.ALLOW else -1
+            for c in mine - covered:
+                map_b[c] = act
+            covered |= mine
+
+        da, db = default_sign(self.policy), default_sign(other)
+
+        diff_cells: set[int] = set()
+        for c in set(map_a) | set(map_b):
+            if map_a.get(c, da) != map_b.get(c, db):
+                diff_cells.add(c)
+
+        rows: list[dict] = []
+        for c in sorted(diff_cells)[:50]:
+            rows.append({
+                "cell_index": c,
+                "changed_packets": grid.measure_of({c}),
+                "decision_before": "ALLOW" if map_a.get(c, da) > 0 else "DENY",
+                "decision_after": "ALLOW" if map_b.get(c, db) > 0 else "DENY",
+                "witness": _fmt_witness(grid.witness_of({c})),
+            })
+
+        changed = grid.measure_of(diff_cells)
+        verdict = ("BEHAVIOUR-IDENTICAL (Δ = ∅, proven by exhaustive grid walk)"
+                   if not diff_cells else
+                   f"{len(diff_cells)} differing cells, {changed} packets changed")
+
+        dt = time.perf_counter() - t0
+        return {
+            "device_a": self.policy.device,
+            "device_b": other.device,
+            "n_rules_a": n_a,
+            "n_rules_b": len(rules_b),
+            "n_diff_cells": len(diff_cells),
+            "changed_packets": changed,
+            "verdict": verdict,
+            "rows": rows,
+            "elapsed_seconds": round(dt, 4),
+        }
+
 
 # ---------------------------------------------------------------------------
 # _CellGrid: the uniform-grid representation that cannot blow up
@@ -423,7 +504,8 @@ class _CellGrid:
 
     MAX_CELLS = 2_000_000
 
-    def __init__(self, regions: list[Region]):
+    def __init__(self, regions: list[Region],
+                 max_cells: Optional[int] = None):
         src_pts: set[int] = set()
         dst_pts: set[int] = set()
         proto_pts: set[int] = set()
@@ -445,9 +527,11 @@ class _CellGrid:
 
         n = (len(self.src_cells) * len(self.dst_cells)
              * len(self.proto_cells) * len(self.port_cells))
-        if n > self.MAX_CELLS:
+        cap = max_cells or self.MAX_CELLS
+        self.n_cells = n
+        if n > cap:
             raise RuntimeError(
-                f"cell grid too large ({n} > {self.MAX_CELLS}); "
+                f"cell grid too large ({n} > {cap}); "
                 f"policy is too fragmented for grid analysis")
 
         self._masks: list[tuple[int, int, int, int]] = []

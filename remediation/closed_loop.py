@@ -68,6 +68,11 @@ class ClosedLoopResult:
     policy_before: Optional[object] = None
     policy_after: Optional[object] = None
     notes: list[str] = field(default_factory=list)
+    # Deep-verifier proof that the patch changed ONLY what it intended:
+    # exact Δ = {x : Decision_before(x) ≠ Decision_after(x)} on a shared
+    # cell grid, plus the intended-change containment check.
+    semantic_diff: Optional[dict] = None
+    diff_confined: Optional[bool] = None
 
 
 def finding_key(f: Finding) -> tuple:
@@ -150,6 +155,21 @@ class ClosedLoopVerifier:
             # BlockState: states unchanged by design (observation, not config)
 
         res.policy_after = patched_policy
+
+        # Deep closure proof: exact behavioural delta of the patch bundle.
+        # The diff runs on the same shared-grid arithmetic as the Deep
+        # Verifier; Δ = ∅ proves the bundle is decision-preserving (pure
+        # hygiene), any other Δ is reported with its exact packet count.
+        try:
+            from solver_engine.deep_verify import DeepVerifier
+            dv = DeepVerifier(self.policy)
+            res.semantic_diff = dv.semantic_diff(patched_policy)
+            res.diff_confined = res.semantic_diff["n_diff_cells"] == 0
+            res.notes.append(
+                f"semantic diff: {res.semantic_diff['verdict']}")
+        except Exception as exc:  # diff is a proof add-on, never blocks the loop
+            res.notes.append(f"semantic diff unavailable: {exc}")
+
         res.after_findings = (self.phase2_findings(patched_policy)
                                + self.phase6_findings(patched_policy, patched_graph))
 

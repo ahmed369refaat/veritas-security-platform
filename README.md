@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml"><img src="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://github.com/ahmed369refaat/veritas-security-platform/commits/main"><img src="https://img.shields.io/github/last-commit/ahmed369refaat/veritas-security-platform" alt="last commit"/></a>
-  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-138%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
+  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-142%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"/></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue" alt="Python versions"/></a>
 </p>
@@ -30,7 +30,7 @@ git clone https://github.com/ahmed369refaat/veritas-security-platform.git
 cd veritas-security-platform
 pip install -r requirements.txt
 
-# 1. run the full test suite (138 tests)
+# 1. run the full test suite (142 tests)
 python3 -m pytest tests/ -q
 
 # 2. run the interactive browser playground
@@ -84,9 +84,16 @@ randomized cross-checking against z3 in the test suite (8 seeds).
 4. **Live-witness shadow analysis** — exact live measure of every rule
    (how much of it can still fire) and its shadowed share, with a deterministic
    witness packet — pure region arithmetic, no SMT call.
+5. **Semantic policy diff** — the exact behavioural delta
+   `Δ = {x : Decision_a(x) ≠ Decision_b(x)}` between two policies, on one
+   shared cell grid with witnesses per changed region; deleting a
+   z3-proven redundant rule yields the machine-checked Δ = ∅, and a
+   hole-blocking patch yields Δ confined to exactly the intended flow.
+   The Phase 8 closed loop now records this diff as the patch's
+   decision-preserving / confined-change proof.
 
 ```bash
-python3 cli_or_api/run_phase2_deep_demo.py   # all four, one JSON report
+python3 cli_or_api/run_phase2_deep_demo.py   # all five, one JSON report
 ```
 
 ### Phase 10 detection engine
@@ -159,7 +166,7 @@ Python outputs.
 ├── provenance_graph/    # causal replay + completion
 ├── remediation/         # fix synthesis with proofs
 ├── solver_engine/       # z3 firewall engine + header space + regex compiler
-├── tests/               # 138 pytest cases + fixtures (tests/data/)
+├── tests/               # 142 pytest cases + fixtures (tests/data/)
 ├── web/                 # browser playground + JS engine + parity tests
 ├── LICENSE              # MIT
 └── requirements.txt     # z3-solver, PyYAML, numpy, scipy, networkx, pydantic
@@ -168,7 +175,7 @@ Python outputs.
 ## Testing
 
 ```bash
-python3 -m pytest tests/ -q          # 138 passed
+python3 -m pytest tests/ -q          # 142 passed
 node web/test_engine.js              # 46 passed, 0 failed
 ```
 

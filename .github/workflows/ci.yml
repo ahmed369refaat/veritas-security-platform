@@ -22,7 +22,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Python test suite (138 tests)
+      - name: Python test suite (142 tests)
         run: python3 -m pytest tests/ -q
 
       - name: Phase demos end-to-end

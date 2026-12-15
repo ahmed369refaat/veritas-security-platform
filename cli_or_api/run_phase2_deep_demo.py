@@ -1,9 +1,10 @@
-"""Deep Verify demo — the four DeepVerifier capabilities on the lab policy.
+"""Deep Verify demo — the five DeepVerifier capabilities on the lab policy.
 
 Runs: redundancy sweep (z3 per rule), AllSAT culprit enumeration with the
 completeness proof, the proven access map (every ALLOW box re-proven with a
-z3 model), and the region-algebra shadowing live analysis — all on the same
-10-rule policy as run_phase2_demo, into one JSON report.
+z3 model), the region-algebra shadowing live analysis, and the semantic
+policy diff (Δ of a hole-blocking patch and of a redundant-rule deletion) —
+all on the same 10-rule policy as run_phase2_demo, into one JSON report.
 """
 from __future__ import annotations
 
@@ -15,7 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ast_models.unified_ast import Action, CIDR, PortRange, Protocol
+from ast_models.unified_ast import (Action, CIDR, FirewallPolicy,
+                                    FirewallRule, PortRange, Protocol)
 from parsers.firewall_parser import FirewallParser
 from solver_engine.deep_verify import DeepVerifier
 
@@ -58,6 +60,26 @@ def main() -> None:
     # 4) region-algebra shadowing live analysis (no SMT)
     live_rows = deep.shadowing_live_analysis()
 
+    # 5) semantic policy diff: what a hole-blocking patch really changes
+    deny = FirewallRule(rule_id="block-guest-db", position=1,
+                        action=Action.DENY,
+                        src=CIDR.parse("172.16.10.0/24"),
+                        dst=CIDR.parse("10.0.20.0/24"),
+                        proto=Protocol.TCP,
+                        dst_ports=PortRange(lo=3306, hi=3306))
+    pol_after = FirewallPolicy(device=policy.device,
+                               rules=(deny,) + policy.rules,
+                               default_action=policy.default_action)
+    diff = deep.semantic_diff(pol_after)
+    # and what a provably-redundant deletion changes: nothing (Δ = ∅)
+    diff_hygiene = None
+    if redundant:
+        rid = redundant[0]["rule_id"]
+        keep = tuple(r for r in policy.rules if r.rule_id != rid)
+        pol_hyg = FirewallPolicy(device=policy.device, rules=keep,
+                                 default_action=policy.default_action)
+        diff_hygiene = deep.semantic_diff(pol_hyg)
+
     dt = time.perf_counter() - t0
     report = {
         "device": policy.device,
@@ -74,6 +96,10 @@ def main() -> None:
             "boxes": amap["boxes"],
         },
         "shadowing_live": live_rows,
+        "semantic_diff": {
+            "hole_block": diff,
+            "redundant_delete": diff_hygiene,
+        },
     }
     out = DL / "phase2_deep_report.json"
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False))
@@ -83,6 +109,9 @@ def main() -> None:
     print(f"  access map      : {amap['n_boxes']} boxes, "
           f"{amap['n_allow_boxes']} ALLOW, all proven: "
           f"{amap['all_allow_boxes_proven']}")
+    print(f"  semantic diff   : {diff['verdict']}")
+    if diff_hygiene:
+        print(f"  hygiene diff    : {diff_hygiene['verdict']}")
 
 
 if __name__ == "__main__":

@@ -274,6 +274,126 @@ def test_shadowed_rules_have_zero_live(policy, deep):
         assert rows[dead]["shadowed_share"] == "100.0%"
 
 
+# ================================================================ capability 5
+def test_semantic_diff_redundant_deletion_is_empty(policy):
+    """Deleting a z3-PROVEN redundant rule must yield Δ = ∅ (the removal
+    is behaviour-preserving — the diff is the second, independent proof)."""
+    deep = DeepVerifier(policy)
+    redundant = [f.affected_rules[0] for f in deep.find_redundant_rules()]
+    assert redundant
+    rid = redundant[0]
+    keep = tuple(r for r in policy.rules if r.rule_id != rid)
+    pol_b = FirewallPolicy(device=policy.device, rules=keep,
+                           default_action=policy.default_action)
+    res = deep.semantic_diff(pol_b)
+    assert res["n_diff_cells"] == 0
+    assert res["verdict"].startswith("BEHAVIOUR-IDENTICAL")
+    assert res["changed_packets"] == 0
+
+
+def test_semantic_diff_insert_deny_confined_to_flow(policy):
+    """Blocking the planted hole: Δ must be EXACTLY the intended flow
+    (guest VLAN -> DB /32 pair, TCP/3306) — 256*256*1*1 packets."""
+    deep = DeepVerifier(policy)
+    deny = FirewallRule(rule_id="block-guest-db", position=1,
+                        action=Action.DENY,
+                        src=CIDR.parse("172.16.10.0/24"),
+                        dst=CIDR.parse("10.0.20.0/24"),
+                        proto=Protocol.TCP,
+                        dst_ports=PortRange(lo=3306, hi=3306))
+    pol_c = FirewallPolicy(device=policy.device, rules=(deny,) + policy.rules,
+                           default_action=policy.default_action)
+    res = deep.semantic_diff(pol_c)
+    assert res["n_diff_cells"] == 1
+    assert res["changed_packets"] == 256 * 256 * 1 * 1
+    row = res["rows"][0]
+    assert row["decision_before"] == "ALLOW"
+    assert row["decision_after"] == "DENY"
+    w = row["witness"]
+    assert w["src_ip"] == "172.16.10.0" and w["dst_ip"] == "10.0.20.0"
+    assert w["proto"] == "TCP" and w["dst_port"] == 3306
+
+
+def test_semantic_diff_witness_z3_confirmed(policy):
+    """The diff witness must be a REAL decision change — confirmed by z3:
+    before-policy allows it AND after-policy denies it (or vice versa)."""
+    from z3 import And, Not, Solver, sat, unsat
+    deep = DeepVerifier(policy)
+    deny = FirewallRule(rule_id="block-guest-db", position=1,
+                        action=Action.DENY,
+                        src=CIDR.parse("172.16.10.0/24"),
+                        dst=CIDR.parse("10.0.20.0/24"),
+                        proto=Protocol.TCP,
+                        dst_ports=PortRange(lo=3306, hi=3306))
+    pol_c = FirewallPolicy(device=policy.device, rules=(deny,) + policy.rules,
+                           default_action=policy.default_action)
+    res = deep.semantic_diff(pol_c)
+    w = res["rows"][0]["witness"]
+    import ipaddress
+    src_v = int(ipaddress.IPv4Address(w["src_ip"]))
+    dst_v = int(ipaddress.IPv4Address(w["dst_ip"]))
+
+    # ground truth via z3 on both policies, at the witness point
+    from solver_engine.firewall_engine import FirewallVerifier
+    proto_v = int(Protocol[w["proto"]])  # pin proto: the witness is TCP/3306
+    for pol, expected_allow in ((policy, True), (pol_c, False)):
+        v = FirewallVerifier(pol, timeout_ms=5000)
+        s = v.solver
+        s.push()
+        s.add(v.x.src_ip == src_v, v.x.dst_ip == dst_v,
+              v.x.dst_port == w["dst_port"], v.x.proto == proto_v)
+        s.add(v.decision())
+        r = s.check()
+        s.pop()
+        assert (r == sat) == expected_allow, (
+            f"z3 says {r} for {pol.device}, expected allow={expected_allow}")
+
+
+def test_semantic_diff_random_parity_with_z3():
+    """Random policies A and B (a rule of A flipped): the number of
+    differing cells must equal z3's count of decision-difference... via
+    liveness of the *changed* rule only (sound spot-check: every diff row
+    must be z3-confirmed as a real decision flip at its witness)."""
+    import random
+    import ipaddress
+    from z3 import sat
+    from solver_engine.header_space import PacketHeader
+    rng = random.Random(4242)
+    for trial in range(3):
+        pol_a = _random_policy(rng, n_rules=6, device=f"diffA{trial}")
+        # B: same rules but one rule's action flipped
+        idx = rng.randrange(6)
+        rules_b = list(pol_a.rules)
+        flip = rules_b[idx]
+        rules_b[idx] = flip.model_copy(
+            update={"action": Action.DENY if flip.action == Action.ALLOW
+                    else Action.ALLOW})
+        pol_b = FirewallPolicy(device=f"diffB{trial}", rules=tuple(rules_b),
+                               default_action=pol_a.default_action)
+        dv = DeepVerifier(pol_a)
+        res = dv.semantic_diff(pol_b)
+        # every differing row must flip at z3 level at its witness point
+        for row in res["rows"]:
+            w = row["witness"]
+            src_v = int(ipaddress.IPv4Address(w["src_ip"]))
+            dst_v = int(ipaddress.IPv4Address(w["dst_ip"]))
+            from solver_engine.firewall_engine import FirewallVerifier
+            verdicts = []
+            for pol in (pol_a, pol_b):
+                v = FirewallVerifier(pol, timeout_ms=3000)
+                s = v.solver
+                s.push()
+                proto_v = int(Protocol[w["proto"]]) if w["proto"].isalpha() \
+                    else int(w["proto"])
+                s.add(v.x.src_ip == src_v, v.x.dst_ip == dst_v,
+                      v.x.dst_port == w["dst_port"], v.x.proto == proto_v)
+                s.add(v.decision())
+                verdicts.append(s.check() == sat)
+                s.pop()
+            assert verdicts[0] != verdicts[1], (
+                f"trial={trial} row={row}: z3 sees no flip but grid does")
+
+
 # ============================================================ scalability
 def test_region_algebra_scales_to_500_rules():
     """Realistic-zone 500-rule policy: shared cell grid, no z3 involved."""

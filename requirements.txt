@@ -1,5 +1,7 @@
 z3-solver>=4.11
 PyYAML>=6.0
 numpy>=1.24
+scipy>=1.10
 networkx>=3.0
+pydantic>=2.5
 pytest>=7.0

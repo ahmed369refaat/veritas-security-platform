@@ -319,23 +319,89 @@ class RegionSet:
         return not self.regions
 
     def measure(self) -> int:
-        """Exact total measure: subtract each region from every later one
-        before counting (sequential de-duplication — no double counting)."""
+        """Exact total measure WITHOUT rectangle blow-up.
+
+        Inclusion-exclusion is exponential, and piecewise difference chains
+        branch 4-way per subtraction (the OOM at 500 rules). Instead we
+        use the classic inclusion-free identity on ONE common grid: cut
+        every dimension of every region at all boundaries of all regions,
+        so all pieces align on the same lattice — then sum each atomic
+        grid cell exactly once if any region covers it.
+        Cost: O(k log k) cuts per dimension; cells are bounded by the cut
+        lattice, never by the subtraction tree.
+        """
+        if not self.regions:
+            return 0
+        # collect cut points per dimension from all regions
+        src_pts: set[int] = set()
+        dst_pts: set[int] = set()
+        proto_pts: set[int] = set()
+        port_pts: set[int] = set()
+        for r in self.regions:
+            for lo, hi in r.src:
+                src_pts.add(lo); src_pts.add(hi)
+            for lo, hi in r.dst:
+                dst_pts.add(lo); dst_pts.add(hi)
+            for lo, hi in r.proto:
+                proto_pts.add(lo); proto_pts.add(hi)
+            for lo, hi in r.port:
+                port_pts.add(lo); port_pts.add(hi)
+
+        def cells(pts: set[int], universe: int) -> list[tuple[int, int]]:
+            pts = sorted(p for p in pts if 0 < p < universe) or [universe]
+            bounds = [0] + pts + [universe]
+            return [(a, b) for a, b in zip(bounds, bounds[1:]) if a < b]
+
+        src_cells = cells(src_pts, 1 << 32)
+        dst_cells = cells(dst_pts, 1 << 32)
+        proto_cells = cells(proto_pts, 1 << 8)
+        port_cells = cells(port_pts, 1 << 16)
+
+        # total cells could still explode for pathological inputs;
+        # guard with a cap and fail loud rather than OOM
+        n_cells = (len(src_cells) * len(dst_cells) * len(proto_cells)
+                   * len(port_cells))
+        if n_cells > 2_000_000:
+            raise RuntimeError(
+                f"RegionSet.measure lattice too large ({n_cells} cells); "
+                f"input regions are too fragmented")
+
+        # membership bitmap per dimension: which cells each region occupies
+        src_cover: list[set[int]] = [set() for _ in self.regions]
+        dst_cover: list[set[int]] = [set() for _ in self.regions]
+        proto_cover: list[set[int]] = [set() for _ in self.regions]
+        port_cover: list[set[int]] = [set() for _ in self.regions]
+        for k, r in enumerate(self.regions):
+            for ci, (a, b) in enumerate(src_cells):
+                if any(lo <= a and hi >= b for lo, hi in r.src):
+                    src_cover[k].add(ci)
+            for ci, (a, b) in enumerate(dst_cells):
+                if any(lo <= a and hi >= b for lo, hi in r.dst):
+                    dst_cover[k].add(ci)
+            for ci, (a, b) in enumerate(proto_cells):
+                if any(lo <= a and hi >= b for lo, hi in r.proto):
+                    proto_cover[k].add(ci)
+            for ci, (a, b) in enumerate(port_cells):
+                if any(lo <= a and hi >= b for lo, hi in r.port):
+                    port_cover[k].add(ci)
+
         total = 0
-        n = len(self.regions)
-        keep: list[Region] = []
-        for i, r in enumerate(self.regions):
-            rem: list[Region] = [r]
-            for j in range(i):
-                c = self.regions[j]
-                nxt: list[Region] = []
-                for piece in rem:
-                    nxt.extend(piece.difference(c))
-                rem = nxt
-                if not rem:
-                    break
-            total += sum(p.measure() for p in rem)
-            keep.append(r)
+        for si in range(len(src_cells)):
+            sw = src_cells[si]
+            for di in range(len(dst_cells)):
+                for pi in range(len(proto_cells)):
+                    pw = proto_cells[pi]
+                    for ti in range(len(port_cells)):
+                        # is this cell covered by ANY region?
+                        for k in range(len(self.regions)):
+                            if (si in src_cover[k] and di in dst_cover[k]
+                                    and pi in proto_cover[k]
+                                    and ti in port_cover[k]):
+                                total += (sw[1] - sw[0]) * \
+                                    (dst_cells[di][1] - dst_cells[di][0]) * \
+                                    (pw[1] - pw[0]) * \
+                                    (port_cells[ti][1] - port_cells[ti][0])
+                                break
         return total
 
     def sample(self) -> Optional[tuple[int, int, int, int]]:
@@ -375,3 +441,5 @@ class RegionSet:
 def union_of_rules(rules: Iterable[FirewallRule]) -> RegionSet:
     """RegionSet covering exactly the packets matched by any rule."""
     return RegionSet([Region.from_rule(r) for r in rules])
+
+

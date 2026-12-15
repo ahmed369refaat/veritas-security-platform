@@ -164,12 +164,13 @@ class DeepVerifier:
         )
 
     def _live_measure(self, idx: int) -> int:
-        """Exact live-measure of rule k: |M_k minus earlier rules| via regions."""
-        r = self.rules[idx]
-        rem = RegionSet([Region.from_rule(r)])
+        """Exact live-measure of rule k: |M_k minus earlier rules| via the
+        shared cell grid (no rectangle chains)."""
+        grid = _CellGrid([Region.from_rule(r) for r in self.rules])
+        covered: set[int] = set()
         for j in range(idx):
-            rem = rem.minus(Region.from_rule(self.rules[j]))
-        return rem.measure()
+            covered |= grid.cell_set(j)
+        return grid.measure_of(grid.cell_set(idx) - covered)
 
     # =========================================================== 2) AllSAT
     def enumerate_culprits(self, src: Optional[CIDR] = None,
@@ -179,36 +180,32 @@ class DeepVerifier:
                            label: str = "forbidden traffic") -> dict:
         """Every rule that decides part of F, with exact served regions,
         plus the z3 completeness proof that blocking all culprits kills F.
+        First-match refinement runs on the shared cell grid (set walk,
+        no rectangle materialisation).
         """
         flow = Region.from_flow(src, dst, proto, ports)
         t0 = time.perf_counter()
 
+        # shared grid: rules + the flow rectangle so the flow cuts the grid too
+        regions = [Region.from_rule(r) for r in self.rules] + [flow]
+        grid = _CellGrid(regions)
+        flow_idx = len(regions) - 1
+        flow_cells = grid.cell_set(flow_idx)
+
         culprits: list[Culprit] = []
+        covered: set[int] = set()
         for idx, r in enumerate(self.rules):
+            served_cells = grid.cell_set(idx) & flow_cells
+            live_cells = served_cells - covered
+            if not live_cells:
+                covered |= served_cells
+                continue            # fully pre-claimed: never reached
             served = flow.intersect(Region.from_rule(r))
-            if served.is_empty():
-                continue
             culprits.append(Culprit(
                 rule_id=r.rule_id, position=r.position, action=r.action,
-                served_region=served, witness=served.sample()))
-
-        # EXACT first-match refinement: a later rule only serves what earlier
-        # rules have not already claimed (claimed parts never reach it).
-        seen: RegionSet = RegionSet([])
-        refined: list[Culprit] = []
-        for idx, r in enumerate(self.rules):
-            inter = flow.intersect(Region.from_rule(r))
-            if inter.is_empty():
-                continue
-            served = RegionSet([inter]).minus_set(seen)
-            if served.is_empty():
-                continue            # fully pre-claimed: never reached it
-            cul = Culprit(rule_id=r.rule_id, position=r.position,
-                          action=r.action, served_region=inter,
-                          witness=served.sample())
-            refined.append(cul)
-            seen = seen.union(RegionSet([inter]))
-        culprits = refined
+                served_region=served,
+                witness=grid.witness_of(live_cells)))
+            covered |= served_cells
 
         # completeness: with all culprit matches negated, F must be UNSAT
         complete = self._culprits_complete_smt(flow, culprits)
@@ -382,24 +379,157 @@ class DeepVerifier:
 
     # ================================================ 4) shadow live-witness
     def shadowing_live_analysis(self) -> list[dict]:
-        """For every rule: exact live region (M_k minus earlier rules), its
-        measure, a deterministic sample, and the shadowed share — no SMT needed."""
+        """For every rule: exact live measure (M_k minus earlier rules), a
+        deterministic witness, and the shadowed share — no SMT, no
+        rectangle materialisation: a single shared 4D cell grid with a
+        covered-set walk. A chain of n rules costs O(n · cells); the
+        rectangle-difference chain it replaces branched 4-way per rule
+        (11 random rules -> 140k rectangles -> OOM; caught by the
+        scalability test and randomized z3 cross-validation).
+        """
+        grid = _CellGrid([Region.from_rule(r) for r in self.rules])
         out: list[dict] = []
-        seen: RegionSet = RegionSet([])
+        covered: set[int] = set()      # cells already claimed by earlier rules
         for idx, r in enumerate(self.rules):
-            rk = Region.from_rule(r)
-            live = RegionSet([rk]).minus_set(seen)
+            mine = grid.cell_set(idx)           # cells of rule k
+            live_cells = mine - covered
+            live_measure = grid.measure_of(live_cells)
+            total = grid.measure_of(mine)
             out.append({
                 "rule_id": r.rule_id,
                 "position": r.position,
-                "live_packets": live.measure(),
-                "total_packets": rk.measure(),
-                "shadowed_share": (f"{(1 - live.measure() / rk.measure()) * 100:.1f}%"
-                                    if rk.measure() else "n/a"),
-                "witness": _fmt_witness(live.sample()),
+                "live_packets": live_measure,
+                "total_packets": total,
+                "shadowed_share": (f"{(1 - live_measure / total) * 100:.1f}%"
+                                    if total else "n/a"),
+                "witness": _fmt_witness(grid.witness_of(live_cells)),
             })
-            seen = seen.union(RegionSet([rk]))
+            covered |= mine
         return out
+
+
+# ---------------------------------------------------------------------------
+# _CellGrid: the uniform-grid representation that cannot blow up
+# ---------------------------------------------------------------------------
+class _CellGrid:
+    """One shared 4D grid cut at all rectangle boundaries; each rectangle
+    becomes a set of cell indices. All set operations are then integer-set
+    arithmetic bounded by the grid size — no rectangle branching ever.
+
+    Grid size: prod(|cuts per dimension|). The constructor caps it and
+    raises rather than OOM-ing (fail-loud contract for pathological
+    policies, same as the access-map box cap).
+    """
+
+    MAX_CELLS = 2_000_000
+
+    def __init__(self, regions: list[Region]):
+        src_pts: set[int] = set()
+        dst_pts: set[int] = set()
+        proto_pts: set[int] = set()
+        port_pts: set[int] = set()
+        for r in regions:
+            for lo, hi in r.src:
+                src_pts.add(lo); src_pts.add(hi)
+            for lo, hi in r.dst:
+                dst_pts.add(lo); dst_pts.add(hi)
+            for lo, hi in r.proto:
+                proto_pts.add(lo); proto_pts.add(hi)
+            for lo, hi in r.port:
+                port_pts.add(lo); port_pts.add(hi)
+
+        self.src_cells = self._cells(src_pts, 1 << 32)
+        self.dst_cells = self._cells(dst_pts, 1 << 32)
+        self.proto_cells = self._cells(proto_pts, 1 << 8)
+        self.port_cells = self._cells(port_pts, 1 << 16)
+
+        n = (len(self.src_cells) * len(self.dst_cells)
+             * len(self.proto_cells) * len(self.port_cells))
+        if n > self.MAX_CELLS:
+            raise RuntimeError(
+                f"cell grid too large ({n} > {self.MAX_CELLS}); "
+                f"policy is too fragmented for grid analysis")
+
+        self._masks: list[tuple[int, int, int, int]] = []
+        for r in regions:
+            self._masks.append((
+                self._mask(r.src, self.src_cells),
+                self._mask(r.dst, self.dst_cells),
+                self._mask(r.proto, self.proto_cells),
+                self._mask(r.port, self.port_cells),
+            ))
+
+    @staticmethod
+    def _cells(pts: set[int], universe: int) -> list[tuple[int, int]]:
+        spts = sorted(p for p in pts if 0 < p < universe)
+        bounds = [0] + spts + [universe]
+        return [(a, b) for a, b in zip(bounds, bounds[1:]) if a < b]
+
+    @staticmethod
+    def _mask(ivs: Intervals, cells: list[tuple[int, int]]) -> int:
+        m = 0
+        for ci, (a, b) in enumerate(cells):
+            if any(lo <= a and hi >= b for lo, hi in ivs):
+                m |= (1 << ci)
+        return m
+
+    def cell_set(self, k: int) -> set[int]:
+        """All grid cells covered by rectangle k (flattened indices)."""
+        sm, dm, pm, tm = self._masks[k]
+        out: set[int] = set()
+        n_src, n_dst, n_proto = (len(self.src_cells), len(self.dst_cells),
+                                  len(self.proto_cells))
+        n_port = len(self.port_cells)
+        for si in range(n_src):
+            if not (sm >> si) & 1:
+                continue
+            for di in range(n_dst):
+                if not (dm >> di) & 1:
+                    continue
+                for pi in range(n_proto):
+                    if not (pm >> pi) & 1:
+                        continue
+                    for ti in range(n_port):
+                        if (tm >> ti) & 1:
+                            out.add((((si * n_dst) + di) * n_proto + pi)
+                                    * n_port + ti)
+        return out
+
+    def measure_of(self, cells: set[int]) -> int:
+        """Exact packet count of a set of flattened cell indices."""
+        n_src, n_dst, n_proto = (len(self.src_cells), len(self.dst_cells),
+                                 len(self.proto_cells))
+        n_port = len(self.port_cells)
+        total = 0
+        for c in cells:
+            ti = c % n_port
+            rest = c // n_port
+            pi = rest % n_proto
+            rest //= n_proto
+            di = rest % n_dst
+            si = rest // n_dst
+            total += ((self.src_cells[si][1] - self.src_cells[si][0])
+                      * (self.dst_cells[di][1] - self.dst_cells[di][0])
+                      * (self.proto_cells[pi][1] - self.proto_cells[pi][0])
+                      * (self.port_cells[ti][1] - self.port_cells[ti][0]))
+        return total
+
+    def witness_of(self, cells: set[int]) -> Optional[tuple[int, int, int, int]]:
+        """Deterministic witness: smallest-index cell's low corner."""
+        if not cells:
+            return None
+        n_port = len(self.port_cells)
+        n_proto = len(self.proto_cells)
+        n_dst = len(self.dst_cells)
+        c = min(cells)
+        ti = c % n_port
+        rest = c // n_port
+        pi = rest % n_proto
+        rest //= n_proto
+        di = rest % n_dst
+        si = rest // n_dst
+        return (self.src_cells[si][0], self.dst_cells[di][0],
+                self.proto_cells[pi][0], self.port_cells[ti][0])
 
 
 # ---------------------------------------------------------------------------

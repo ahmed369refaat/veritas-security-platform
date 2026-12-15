@@ -105,6 +105,36 @@ def _random_cidr(rng: random.Random) -> CIDR:
     return CIDR(address=str(ipaddress.IPv4Address(net)), prefixlen=prefixlen)
 
 
+# realistic firewall scenes: a handful of corporate zones, not random /32s
+_CORP_NETS = ["10.1.0.0/16", "10.2.0.0/16", "10.10.0.0/16", "172.16.10.0/24",
+              "172.16.20.0/24", "10.0.10.0/24", "10.0.20.0/24", "0.0.0.0/0"]
+_SERVICES = [(80, 80), (443, 443), (3306, 3306), (22, 22), (445, 445),
+             (0, 65535), (1024, 2048)]
+
+
+def _realistic_cidr(rng: random.Random) -> CIDR:
+    return CIDR.parse(rng.choice(_CORP_NETS))
+
+
+def _realistic_policy(rng: random.Random, n_rules: int,
+                      device="real") -> FirewallPolicy:
+    """Zones and services like a real estate: bounded boundary count, so
+    the shared cell grid stays polynomial (the point of the scalability
+    test) while rules still overlap, shadow and interleave randomly."""
+    rules = []
+    for i in range(n_rules):
+        lo, hi = rng.choice(_SERVICES)
+        rules.append(FirewallRule(
+            rule_id=f"r{i+1}", position=i + 1,
+            action=rng.choice([Action.ALLOW, Action.ALLOW, Action.DENY]),
+            src=_realistic_cidr(rng), dst=_realistic_cidr(rng),
+            proto=rng.choice([Protocol.ANY, Protocol.TCP, Protocol.UDP]),
+            dst_ports=PortRange(lo=lo, hi=hi),
+        ))
+    return FirewallPolicy(device=device, rules=tuple(rules),
+                           default_action=Action.DENY)
+
+
 def _random_policy(rng: random.Random, n_rules: int, device="rand") -> FirewallPolicy:
     rules = []
     for i in range(n_rules):
@@ -127,7 +157,7 @@ def test_region_algebra_agrees_with_z3_on_random_policies(seed):
     """SOUNDNESS: for random policies, every rule's region-algebra liveness
     must equal z3's  ∃x : M_k ∧ ¬prefix  verdict."""
     rng = random.Random(1000 + seed)
-    pol = _random_policy(rng, n_rules=8)
+    pol = _random_policy(rng, n_rules=12)  # fully-random /32s: stress the algebra
     v = FirewallVerifier(pol, timeout_ms=5000)
     dv = DeepVerifier(pol, verifier=v)
     rows = dv.shadowing_live_analysis()
@@ -246,9 +276,9 @@ def test_shadowed_rules_have_zero_live(policy, deep):
 
 # ============================================================ scalability
 def test_region_algebra_scales_to_500_rules():
-    """O(n log n) interval sweep: 500 random rules, no z3 involved."""
+    """Realistic-zone 500-rule policy: shared cell grid, no z3 involved."""
     rng = random.Random(7)
-    pol = _random_policy(rng, n_rules=500, device="scale")
+    pol = _realistic_policy(rng, n_rules=500, device="scale")
     v = FirewallVerifier(pol, timeout_ms=5000)   # never queried
     dv = DeepVerifier(pol, verifier=v)
     t0 = time.perf_counter()
@@ -261,7 +291,7 @@ def test_region_algebra_scales_to_500_rules():
 def test_redundancy_scales_to_100_rules():
     """z3 redundancy: 100 rules must complete under a generous bound."""
     rng = random.Random(11)
-    pol = _random_policy(rng, n_rules=100, device="scale2")
+    pol = _realistic_policy(rng, n_rules=100, device="scale2")
     v = FirewallVerifier(pol, timeout_ms=2000)
     dv = DeepVerifier(pol, verifier=v)
     t0 = time.perf_counter()

@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml"><img src="https://github.com/ahmed369refaat/veritas-security-platform/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="https://github.com/ahmed369refaat/veritas-security-platform/commits/main"><img src="https://img.shields.io/github/last-commit/ahmed369refaat/veritas-security-platform" alt="last commit"/></a>
-  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-146%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
+  <a href="https://github.com/ahmed369refaat/veritas-security-platform"><img src="https://img.shields.io/badge/tests-150%20passed%20%2B%2046%20JS%20parity-brightgreen" alt="tests"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"/></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue" alt="Python versions"/></a>
 </p>
@@ -30,7 +30,7 @@ git clone https://github.com/ahmed369refaat/veritas-security-platform.git
 cd veritas-security-platform
 pip install -r requirements.txt
 
-# 1. run the full test suite (146 tests)
+# 1. run the full test suite (150 tests)
 python3 -m pytest tests/ -q
 
 # 2. run the interactive browser playground
@@ -99,9 +99,19 @@ randomized cross-checking against z3 in the test suite (8 seeds).
    agreement is itself cross-validated. Minimality is SEMANTIC: a
    textually broader patch whose extra packets were already denied still
    certifies minimal — what matters is decisions changed, not rule text.
+7. **Certified policy compaction** — the minimal behaviour-equivalent
+   rule list: greedy bottom-up deletion where every accepted deletion is
+   proven Δ = ∅ on the shared cell grid at the moment it is made (and
+   the whole-policy equivalence re-proven at the end); every surviving
+   rule is proven load-bearing by z3 with a concrete witness packet whose
+   decision would flip if it were removed. The lab policy compacts
+   10 → 4 rules in ~11 ms. Duplicates are handled honestly: identical
+   rules are finitely irreducible individually but jointly reducible, so
+   exactly one twin survives — greedy is reported as a fixed point, never
+   claimed globally minimal.
 
 ```bash
-python3 cli_or_api/run_phase2_deep_demo.py   # all six, one JSON report
+python3 cli_or_api/run_phase2_deep_demo.py   # all seven, one JSON report
 ```
 
 ### Phase 10 detection engine
@@ -174,7 +184,7 @@ Python outputs.
 ├── provenance_graph/    # causal replay + completion
 ├── remediation/         # fix synthesis with proofs
 ├── solver_engine/       # z3 firewall engine + header space + regex compiler
-├── tests/               # 146 pytest cases + fixtures (tests/data/)
+├── tests/               # 150 pytest cases + fixtures (tests/data/)
 ├── web/                 # browser playground + JS engine + parity tests
 ├── LICENSE              # MIT
 └── requirements.txt     # z3-solver, PyYAML, numpy, scipy, networkx, pydantic

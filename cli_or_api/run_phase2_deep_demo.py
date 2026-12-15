@@ -1,4 +1,4 @@
-"""Deep Verify demo — the six DeepVerifier capabilities on the lab policy.
+"""Deep Verify demo — the seven DeepVerifier capabilities on the lab policy.
 
 Runs: redundancy sweep (z3 per rule), AllSAT culprit enumeration with the
 completeness proof, the proven access map (every ALLOW box re-proven with a
@@ -101,6 +101,9 @@ def main() -> None:
     cert_bad = deep.certified_minimal_repair(
         pol_bad, flow, label="hole fix WITH smuggled collateral allow")
 
+    # 7) certified compaction: the minimal behaviour-equivalent policy
+    comp = deep.certified_compaction()
+
     dt = time.perf_counter() - t0
     report = {
         "device": policy.device,
@@ -125,6 +128,7 @@ def main() -> None:
             "hole_block": cert,
             "with_smuggled_allow": cert_bad,
         },
+        "compaction": comp,
     }
     out = DL / "phase2_deep_report.json"
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False))
@@ -141,6 +145,9 @@ def main() -> None:
           f"confined={cert['confined']} minimal={cert['minimal']}")
     print(f"  smuggle check   : confined={cert_bad['confined']} "
           f"({cert_bad['verdict']})")
+    print(f"  compaction      : {comp['n_rules_before']} -> "
+          f"{comp['n_rules_after']} rules, {comp['n_witnesses']} z3 "
+          f"witnesses ({comp['verdict'].split(' — ')[0]})")
 
 
 if __name__ == "__main__":

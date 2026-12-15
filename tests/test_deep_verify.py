@@ -496,6 +496,109 @@ def test_minimal_repair_out_of_scope_change_is_not_confined(policy):
     assert res["verdict"].startswith("CLOSED but")
 
 
+# ============================================================== capability 7
+def test_certified_compaction_of_reference_policy(policy):
+    """10-rule lab policy compacts to 4 survivors with Δ = ∅ proven
+    after EVERY deletion and over the whole policy at the end; every
+    survivor is load-bearing with a z3 witness packet."""
+    deep = DeepVerifier(policy)
+    res = deep.certified_compaction()
+    assert res["n_rules_before"] == 10
+    assert res["n_rules_after"] == 4
+    assert res["n_removed"] == 6
+    assert res["equivalence"].startswith("Δ = ∅ PROVEN")
+    assert res["verdict"].startswith("CERTIFIED COMPACTION")
+    # the four broad allows ARE the policy's effective behaviour; the
+    # shadowed narrow denies and the duplicate user allow are dead weight
+    assert set(res["survivors"]) == {
+        "FGT-mgmt-broad-allow", "FGT-it-tools-allow",
+        "FGT-web-publish", "FGT-users-broad"}
+    # every survivor cites a concrete counterexample packet
+    assert res["n_witnesses"] == res["n_rules_after"]
+    for w in res["load_bearing_witnesses"]:
+        assert w["witness"]["src_ip"] and w["witness"]["dst_port"] is not None
+    # 6 deletions, each logged with its round and pre-deletion position
+    assert len(res["deletions"]) == 6
+    assert all(d["rule_id"] for d in res["deletions"])
+
+
+def test_certified_compaction_duplicates_keep_exactly_one():
+    """Three IDENTICAL rules: each is finitely irreducible (shadowed by
+    its twin) but jointly reducible — greedy deletion must keep EXACTLY
+    one and prove it load-bearing with a z3 witness."""
+    def rule(rid, pos):
+        return FirewallRule(rule_id=rid, position=pos, action=Action.ALLOW,
+                            src=CIDR.parse("10.10.0.0/16"),
+                            dst=CIDR.parse("10.0.20.0/24"),
+                            proto=Protocol.TCP,
+                            dst_ports=PortRange(lo=443, hi=443))
+    pol = FirewallPolicy(device="dup-fw",
+                         rules=(rule("dup-a", 1), rule("dup-b", 2),
+                                rule("dup-c", 3)),
+                         default_action=Action.DENY)
+    res = DeepVerifier(pol).certified_compaction()
+    assert res["n_rules_after"] == 1
+    assert res["survivors"] == ["dup-a"]
+    assert res["equivalence"].startswith("Δ = ∅ PROVEN")
+    assert res["n_witnesses"] == 1
+    w = res["load_bearing_witnesses"][0]["witness"]
+    assert w["dst_port"] == 443  # witness lies in the duplicated rule
+
+
+def test_certified_compaction_minimal_policy_untouched():
+    """A policy of three INDEPENDENT allows (disjoint header spaces, all
+    load-bearing): compaction deletes NOTHING and certifies each rule
+    with a z3 witness. A DENY under default-deny would also be deleted
+    (blocking what nothing allows is dead weight) — kept out of the
+    fixture on purpose so this test pins the pure fixed-point case."""
+    rules = (
+        FirewallRule(rule_id="r1", position=1, action=Action.ALLOW,
+                     src=CIDR.parse("10.10.0.0/16"),
+                     dst=CIDR.parse("10.0.20.0/24"),
+                     proto=Protocol.TCP, dst_ports=PortRange(lo=443, hi=443)),
+        FirewallRule(rule_id="r2", position=2, action=Action.ALLOW,
+                     src=CIDR.parse("10.20.0.0/16"),
+                     dst=CIDR.parse("10.0.20.0/24"),
+                     proto=Protocol.TCP, dst_ports=PortRange(lo=80, hi=80)),
+        FirewallRule(rule_id="r3", position=3, action=Action.ALLOW,
+                     src=CIDR.parse("0.0.0.0/0"),
+                     dst=CIDR.parse("10.0.30.0/24"),
+                     proto=Protocol.TCP, dst_ports=PortRange(lo=8443, hi=8443)),
+    )
+    pol = FirewallPolicy(device="minimal-fw", rules=rules,
+                         default_action=Action.DENY)
+    res = DeepVerifier(pol).certified_compaction()
+    assert res["n_removed"] == 0
+    assert res["n_rules_after"] == 3
+    assert res["equivalence"].startswith("Δ = ∅ PROVEN")
+    assert res["n_witnesses"] == 3   # every rule is load-bearing
+    assert res["rounds"] == 1        # first round already at fixed point
+    # witnesses land inside each rule's own header space
+    ws = {w["rule_id"]: w["witness"] for w in res["load_bearing_witnesses"]}
+    assert ws["r1"]["src_ip"] == "10.10.0.0" and ws["r1"]["dst_port"] == 443
+    assert ws["r2"]["src_ip"] == "10.20.0.0" and ws["r2"]["dst_port"] == 80
+    assert ws["r3"]["dst_ip"] == "10.0.30.0" and ws["r3"]["dst_port"] == 8443
+
+
+def test_certified_compaction_scalability_random_policy():
+    """A 25-rule random policy must compact within the suite's time
+    budget — grid diff is O(rounds · rules · cells); the shared-cell walk
+    must not blow up (regression guard mirroring the 11-random-rule OOM
+    that shaped capability 4)."""
+    import time
+    rng = random.Random(20261215)
+    pol = _random_policy(rng, n_rules=25, device="compact-stress")
+    deep = DeepVerifier(pol, verifier=FirewallVerifier(
+        pol, timeout_ms=10_000))
+    t0 = time.perf_counter()
+    res = deep.certified_compaction()
+    dt = time.perf_counter() - t0
+    assert dt < 60.0, f"25-rule compaction took {dt:.2f}s"
+    assert res["equivalence"].startswith("Δ = ∅ PROVEN")
+    # whatever the fixed point is, survivors must ALL be witnessed
+    assert res["n_witnesses"] == res["n_rules_after"]
+
+
 # ============================================================ scalability
 def test_region_algebra_scales_to_500_rules():
     """Realistic-zone 500-rule policy: shared cell grid, no z3 involved."""
